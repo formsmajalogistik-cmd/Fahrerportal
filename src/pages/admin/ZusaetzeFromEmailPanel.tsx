@@ -23,6 +23,7 @@ import { AuslagenHinweis } from '../../components/AuslagenHinweis';
 import type { TourZusatz } from '../../types/db';
 import { ZusatzKennzeichenFeld, ZusatzSlotHinweis } from '../../components/ZusatzKennzeichenFeld';
 import { kennzeichenFuerSlot, mitSlot, slotAusRolle, zusatzSlotSetzen, type KzSlot } from '../../lib/zusatzKennzeichen';
+import { TourFahrzeugBearbeiten } from '../../components/TourFahrzeugBearbeiten';
 
 interface Props {
   mail: MailDetail;
@@ -52,6 +53,8 @@ interface TourHead {
   startdatum: string;
   enddatum: string;
   kennzeichen: string[];
+  fin: string | null;
+  fin_rueck: string | null;
   barauslagen: number;
   fahrer_honorar: number;
   auftraggeber_id: string | null;
@@ -115,7 +118,7 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
     setLoading(true);
     const [tRes, zRes] = await Promise.all([
       supabase.from('touren')
-        .select('id, tour_id, tourenart, start_stadt, ziel_stadt, rueckfuehrung_stadt, startdatum, enddatum, kennzeichen, barauslagen, fahrer_honorar, auftraggeber_id, ist_sondervereinbarung, auftraggeber:auftraggeber_id (name)')
+        .select('id, tour_id, tourenart, start_stadt, ziel_stadt, rueckfuehrung_stadt, startdatum, enddatum, kennzeichen, fin, fin_rueck, barauslagen, fahrer_honorar, auftraggeber_id, ist_sondervereinbarung, auftraggeber:auftraggeber_id (name)')
         .eq('id', tourId).single(),
       supabase.from('tour_zusaetze').select('*').eq('tour_id', tourId).order('created_at'),
     ]);
@@ -354,6 +357,11 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
             ) : (
               <>
                 <TourHeader tour={tour} />
+                <TourFahrzeugBearbeiten
+                  tour={tour} rechnungen={rechnungen}
+                  onGespeichert={(text) => { void load().then(() => setStatusMsg({ kind: 'ok', text })); }}
+                  onFehler={(text) => setStatusMsg({ kind: 'err', text })}
+                />
                 {mode === 'zusaetze-belege' && (
                   <BelegeImportBanner busy={belegeImportBusy} info={belegeInfo} />
                 )}

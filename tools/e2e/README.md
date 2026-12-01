@@ -24,6 +24,7 @@ Projekts): `npm i -g playwright && npx playwright install chromium`, oder
 | `niederlassungen` | Verwaltung der Niederlassungen im Auftraggeber-Dialog (Admin); Auftraggeber-Konto sieht alle Standorte, keine Preise, legt Tour mit Standort an — auch mobil/dunkel |
 | `aenderungen-bestaetigen` | „Änderungen durch Auftraggeber" nur bei bestätigten Aufträgen; Bestätigen in Liste und Tour-Detail hält an, wenn der Auftraggeber zwischendurch geändert hat (Hinweis mit Feldern, Neuladen). Variante `ohne`: Verhalten ohne Migration 119 |
 | `interne-info` | Interne Info (nur Admin) + Leerfahrt mit Grund: Dialog (Pflichtgrund, Sonstiges mit Text), Grund ändern/entfernen, Hinweis bei von Hand geänderter Zeile, Tooltip, Tour-Detail, Rechnungspositionen; Fahrer/Test-Konto fragen nichts ab. Außerdem prüfen `erechnung-ablauf`/`erechnung-zugferd`, dass die interne Info in keinem PDF, keiner E-Rechnung und keiner Mail landet |
+| `zusaetze-kennzeichen` | Zusätze folgen dem Kennzeichen (Platz hin/rück/frei) und Kennzeichen/FIN direkt im Dialog „Zusätze hinzufügen": Format-Hinweis, Hinweise zu abgerechneten Zusätzen, Rechnung und Belege-PDF, Protokoll — auch mobil/dunkel |
 | `erechnung-stammdaten` | Empfänger-Stammdaten, Test-Export (XML und ZUGFeRD), mit/ohne Migration 115 |
 | `erechnung-ablauf` | Erstellen, Sperre, Versand, Storno (381), Teilgutschrift, PDF-Versionierung |
 | `erechnung-fehlerpfad` | Ablage scheitert → Meldung, erneuter Versuch, nichts doppelt/überschrieben |
@@ -56,3 +57,5 @@ Fahrer-Formular offline mit Abgleich nach dem Wiederverbinden.
 Die Datenbank-Trigger selbst (Sperren, Snapshot, Nummernvergabe) prüfen die
 Tests in `tools/db/` gegen einen lokalen PostgreSQL — die Browsertests bilden
 sie nur so weit nach, wie die Oberfläche sie braucht.
+
+Kalenderabhängige Tests stellen die Browser-Uhr mit `festeUhr(ctx)` (basis.mjs) auf einen festen Testtag, damit sie am Monatswechsel nicht brechen.

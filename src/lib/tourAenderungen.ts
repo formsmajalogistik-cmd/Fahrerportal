@@ -83,7 +83,11 @@ export function aenderungSatz(
   // Leerfahrt (Migration 114/120): fertiger Satz, z.B. „Grund: Leerfahrt – Fahrzeug defekt".
   if (quelle === 'leerfahrt') return wertNeu ?? 'Leerfahrt geändert';
   // Zusätze folgen dem Kennzeichen (Migration 121): fertiger Satz.
-  if (quelle === 'kennzeichen') return wertNeu ?? 'Kennzeichen der Zusätze angepasst';
+  if (quelle === 'kennzeichen') {
+    if (feld === 'zusaetze_kennzeichen') return wertNeu ?? 'Kennzeichen der Zusätze angepasst';
+    // Kennzeichen/FIN im Dialog „Zusätze hinzufügen" geändert.
+    return `${feldLabel(feld)} geändert im Dialog „Zusätze hinzufügen": ${wertLabel(feld, wertAlt ?? null)} → ${wertLabel(feld, wertNeu)}`;
+  }
   if (quelle === 'aufteilung') {
     return wertAlt ? `${wertNeu ?? ''} (vorher ${wertAlt})` : (wertNeu ?? 'Aufteilung');
   }

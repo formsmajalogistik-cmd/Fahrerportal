@@ -29,6 +29,8 @@ const LAEUFE = [
   ['rechnung-neu-laden', 'Niederlassungen: Touren neu laden + neue Rechnung je Standort', ['light', 'niederlassung']],
   ['aenderungen-bestaetigen', 'Änderungen nur bei bestätigten Aufträgen + Bestätigen mit Versionsprüfung', ['light', 'mit']],
   ['aenderungen-bestaetigen', 'Änderungen/Bestätigen ohne Migration 119 (wie bisher)', ['dark', 'ohne']],
+  ['zusaetze-kennzeichen', 'Zusätze folgen dem Kennzeichen + Kennzeichen im Dialog „Zusätze hinzufügen"', ['light']],
+  ['zusaetze-kennzeichen', 'Zusätze/Kennzeichen-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['niederlassungen', 'Niederlassungen: Verwaltung (Admin) + Auftraggeber-Konto', ['light']],
