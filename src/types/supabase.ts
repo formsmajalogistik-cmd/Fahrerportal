@@ -911,6 +911,18 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      // Migration 122 — Verlauf „Belege senden" (nur Admin).
+      tour_belege_versand: {
+        Row: {
+          id: string; tour_id: string; gesendet_am: string; gesendet_von: string | null; gesendet_von_name: string | null;
+          an: string[]; cc: string[]; betreff: string; pdf_pfad: string | null; anzahl_belege: number; quellen: string[]; kennzeichen: string[];
+        };
+        Insert: {
+          tour_id: string; an: string[]; cc?: string[]; betreff: string; pdf_pfad?: string | null; anzahl_belege?: number; quellen?: string[]; kennzeichen?: string[];
+        };
+        Update: never;
+        Relationships: [];
+      };
       // Migration 120 — nur Admin (RLS).
       touren_admin_info: {
         Row: {

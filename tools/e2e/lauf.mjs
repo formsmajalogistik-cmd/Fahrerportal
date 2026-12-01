@@ -32,6 +32,8 @@ const LAEUFE = [
   ['zusaetze-kennzeichen', 'Zusätze folgen dem Kennzeichen + Kennzeichen im Dialog „Zusätze hinzufügen"', ['light']],
   ['zusaetze-kennzeichen', 'Zusätze/Kennzeichen-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['grosse-mails', 'Große E-Mails: Rückfrage, Aufteilen, Upload eigener Dateien', ['light']],
+  ['belege-senden', 'Belege senden aus „Zusätze hinzufügen"', ['light']],
+  ['belege-senden', 'Belege senden mobil/dunkel', ['dark', 'mobil']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['niederlassungen', 'Niederlassungen: Verwaltung (Admin) + Auftraggeber-Konto', ['light']],

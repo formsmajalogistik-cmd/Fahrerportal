@@ -74,7 +74,12 @@ export async function kennzeichenVorschau(tourId: string, neu: string[]): Promis
   if (!(await zusatzSlotVorhanden())) return null;
   const { data, error } = await supabase.rpc('tour_kennzeichen_vorschau', { p_tour_id: tourId, p_kennzeichen: neu });
   if (error) { console.warn('[zusatzKennzeichen] Vorschau fehlgeschlagen', error.message); return null; }
-  return (data as unknown as KennzeichenVorschau) ?? null;
+  const v = data as Partial<KennzeichenVorschau> | null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  return {
+    anpassen: Number(v.anpassen ?? 0), abgerechnet: Number(v.abgerechnet ?? 0), ohne_slot: Number(v.ohne_slot ?? 0),
+    rechnungen_mit_belege_pdf: Array.isArray(v.rechnungen_mit_belege_pdf) ? v.rechnungen_mit_belege_pdf : [],
+  };
 }
 
 /** Hinweistext nach dem Speichern eines geänderten Kennzeichens. */

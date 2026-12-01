@@ -24,6 +24,8 @@ import type { TourZusatz } from '../../types/db';
 import { ZusatzKennzeichenFeld, ZusatzSlotHinweis } from '../../components/ZusatzKennzeichenFeld';
 import { kennzeichenFuerSlot, mitSlot, slotAusRolle, zusatzSlotSetzen, type KzSlot } from '../../lib/zusatzKennzeichen';
 import { TourFahrzeugBearbeiten } from '../../components/TourFahrzeugBearbeiten';
+import { BelegeSendenDialog } from './BelegeSendenDialog';
+import { ladeBelegeVersand, type BelegeVersand } from '../../lib/belegeSenden';
 
 interface Props {
   mail: MailDetail;
@@ -101,6 +103,9 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
     auftraggeberId: tour?.auftraggeber_id, kategorie: neueKategorie, mengeText: neueAnzahl, dauerText: neueDauer,
   });
   const [rechnungen, setRechnungen] = useState<string[]>([]);
+  // „Belege senden" (lib/belegeSenden): Dialog + Vermerk „versendet am … an …".
+  const [belegeSendenOffen, setBelegeSendenOffen] = useState(false);
+  const [belegeVerlauf, setBelegeVerlauf] = useState<BelegeVersand[] | null>(null);
   const [zusatzArten, setZusatzArten] = useState<ZusatzArten>(() => standardZusatzArten());
   useEffect(() => { void ladeZusatzArten().then(setZusatzArten); }, []);
 
@@ -123,6 +128,7 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
       supabase.from('tour_zusaetze').select('*').eq('tour_id', tourId).order('created_at'),
     ]);
     setRechnungen(await rechnungsnummernDerTour(tourId));
+    setBelegeVerlauf(await ladeBelegeVersand(tourId));
     if (tRes.error) {
       setStatusMsg({ kind: 'err', text: tRes.error.message });
       setLoading(false);
@@ -357,6 +363,19 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
             ) : (
               <>
                 <TourHeader tour={tour} />
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-maja-navy/15 p-3" data-testid="belege-senden-bereich">
+                  <div className="min-w-0 text-xs text-maja-muted">
+                    {belegeVerlauf && belegeVerlauf.length > 0 ? (
+                      <span data-testid="belege-vermerk">
+                        Belege versendet am {formatDate(belegeVerlauf[0].gesendet_am)} an {belegeVerlauf[0].an.join(', ')}
+                        {belegeVerlauf.length > 1 ? ` (insgesamt ${belegeVerlauf.length}×)` : ''}
+                      </span>
+                    ) : 'Belege dieser Tour noch nicht per E-Mail versendet.'}
+                  </div>
+                  <button type="button" className="btn-secondary text-sm" onClick={() => setBelegeSendenOffen(true)}>
+                    Belege senden
+                  </button>
+                </div>
                 <TourFahrzeugBearbeiten
                   tour={tour} rechnungen={rechnungen}
                   onGespeichert={(text) => { void load().then(() => setStatusMsg({ kind: 'ok', text })); }}
@@ -570,6 +589,17 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
           </div>
         </div>
       </div>
+      {belegeSendenOffen && (
+        <BelegeSendenDialog
+          tourId={tourId} mailbox={mailbox} thread={thread && thread.length > 0 ? thread : [mail]}
+          onClose={() => setBelegeSendenOffen(false)}
+          onGesendet={(text) => {
+            setBelegeSendenOffen(false);
+            setStatusMsg({ kind: 'ok', text });
+            void ladeBelegeVersand(tourId).then(setBelegeVerlauf);
+          }}
+        />
+      )}
     </div>
   );
 }
