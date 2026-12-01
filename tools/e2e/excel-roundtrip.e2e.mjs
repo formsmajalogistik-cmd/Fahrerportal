@@ -12,7 +12,7 @@
 // (leer = Hauptsitz).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { pw, START, BASIS } from './basis.mjs';
+import { pw, START, BASIS, festeUhr, TESTTAG_MS } from './basis.mjs';
 
 const require = createRequire(import.meta.url);
 const XLSX = require('xlsx');
@@ -21,7 +21,7 @@ const NL_MODUS = process.argv[4] === 'niederlassung';
 const UID = '00000000-0000-0000-0000-0000000000a1';
 let f = 0; const pr = (n, c, i) => { if (c) console.log('  ok  ', n); else { f++; console.log('  FAIL', n, i === undefined ? '' : JSON.stringify(i).slice(0, 800)); } };
 
-const tagVor = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const tagVor = (n) => new Date(TESTTAG_MS - n * 864e5).toISOString().slice(0, 10);
 const AGS = [{ id: 'ag1', name: 'Müller & Söhne Autovermietung GmbH', hauptsitz_bezeichnung: NL_MODUS ? 'Stuhr' : null, ort: 'Stuhr' },
   { id: 'ag2', name: 'Nord-Leasing KG', hauptsitz_bezeichnung: null, ort: 'Hamburg' }];
 const NLS = NL_MODUS ? [{ id: 'nl1', auftraggeber_id: 'ag1', bezeichnung: 'Bremen', strasse: 'Hafenstraße 5', plz: '28217', ort: 'Bremen', land_code: 'DE',
@@ -67,6 +67,7 @@ let bestand = []; // Touren, die der Dubletten-Abgleich „schon kennt"
 async function lauf(rolle, sicht) {
   const b = await pw.chromium.launch(START);
   const ctx = await b.newContext({ viewport: { width: 1400, height: 1000 }, acceptDownloads: true });
+  await festeUhr(ctx);
   await ctx.addInitScript(([uid, theme, s]) => {
     localStorage.setItem('maja-theme', theme);
     localStorage.setItem('maja-logistik-auth', JSON.stringify({ access_token: 'x.eyJzdWIiOiJhZG1pbiJ9.y', refresh_token: 'r', token_type: 'bearer', expires_in: 3600,

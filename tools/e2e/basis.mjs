@@ -47,3 +47,14 @@ export async function standortWaehlen(pg, selector, text) {
   await option.waitFor({ timeout: 10000 });
   await option.dispatchEvent('mousedown');
 }
+
+/**
+ * Fester Testtag für kalenderabhängige Tests (Tourenliste zeigt standardmäßig
+ * den aktuellen Monat). Browser-Uhr auf diesen Tag stellen und relative
+ * Testdaten von hier aus rechnen — sonst brechen Tests am Monatswechsel.
+ */
+export const TESTTAG = '2026-11-12T10:00:00';
+export const TESTTAG_MS = Date.parse(TESTTAG);
+export async function festeUhr(ctx) {
+  await ctx.clock.setFixedTime(new Date(TESTTAG));
+}

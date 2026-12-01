@@ -12,13 +12,13 @@
 //   D) Fahrer und Test-Konto: keine Abfrage der internen Info, nichts sichtbar.
 //
 // Argumente: <Ausgabeordner> <light|dark> [mobil]
-import { pw, START, BASIS } from './basis.mjs';
+import { pw, START, BASIS, festeUhr, TESTTAG_MS } from './basis.mjs';
 import { erechnungUmgebung, GEHEIM } from './erechnung-umgebung.mjs';
 
 const OUT = process.argv[2]; const THEME = process.argv[3] ?? 'light'; const MOBIL = process.argv[4] === 'mobil';
 const UID = '00000000-0000-0000-0000-0000000000a1';
 let f = 0; const pr = (n, c, i) => { if (c) console.log('  ok  ', n); else { f++; console.log('  FAIL', n, i === undefined ? '' : JSON.stringify(i).slice(0, 800)); } };
-const tagIn = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+const tagIn = (n) => new Date(TESTTAG_MS + n * 864e5).toISOString().slice(0, 10);
 const bild = (pg, name) => pg.screenshot({ path: `${OUT}/${name}_${THEME}${MOBIL ? '_mobil' : ''}.png`, fullPage: true });
 
 const AG = { id: 'ag1', name: 'Arval Deutschland GmbH', kontakt: null, externe_app_name: null, externe_app_url: null };
@@ -40,6 +40,7 @@ async function starte(rolle, sicht) {
   const log = { rpc: [], adminInfo: [], patches: [], upserts: [] };
   const b = await pw.chromium.launch(START);
   const ctx = await b.newContext({ viewport: MOBIL ? { width: 390, height: 844 } : { width: 1300, height: 1000 }, isMobile: MOBIL });
+  await festeUhr(ctx);
   await ctx.addInitScript(([uid, theme, s]) => {
     localStorage.setItem('maja-theme', theme);
     localStorage.setItem('maja-logistik-auth', JSON.stringify({ access_token: 'x.eyJzdWIiOiJhZG1pbiJ9.y', refresh_token: 'r', token_type: 'bearer', expires_in: 3600,

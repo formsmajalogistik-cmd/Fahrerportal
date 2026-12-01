@@ -1,7 +1,7 @@
 // Leerfahrt (Migration 114) — Stand OHNE Migration 120: Setzen ohne Grund,
 // Entfernen mit Rückfrage. Leerfahrt mit Grund + interne Info prüft
 // interne-info.e2e.mjs.
-import { pw, START, BASIS } from './basis.mjs';
+import { pw, START, BASIS, festeUhr, TESTTAG_MS } from './basis.mjs';
 const OUT = process.argv[2]; const THEME = process.argv[3] ?? 'light'; const ROLLE = process.argv[4] ?? 'admin'; const MOBIL = process.argv[5] === 'mobil';
 const UID = '00000000-0000-0000-0000-0000000000a1';
 let f = 0; const pr = (n, c, i) => { if (c) console.log('  ok  ', n); else { f++; console.log('  FAIL', n, i === undefined ? '' : JSON.stringify(i)); } };
@@ -25,6 +25,7 @@ let leer = new Map();
 const log = { rpc: [], posts: [], leerReads: 0 };
 const b = await pw.chromium.launch(START);
 const ctx = await b.newContext({ viewport: MOBIL ? { width: 390, height: 844 } : { width: 1300, height: 1000 }, isMobile: MOBIL });
+await festeUhr(ctx);
 await ctx.addInitScript(([uid, theme]) => { localStorage.setItem('maja-theme', theme); localStorage.setItem('maja-logistik-auth', JSON.stringify({
   access_token: 'x.eyJzdWIiOiJhZG1pbiJ9.y', refresh_token: 'r', token_type: 'bearer', expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: uid, aud: 'authenticated', role: 'authenticated', email: 'a@m.de' } })); }, [UID, THEME]);
