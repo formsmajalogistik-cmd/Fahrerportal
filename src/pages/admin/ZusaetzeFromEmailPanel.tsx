@@ -21,6 +21,8 @@ import {
 import { formatDauer } from '../../lib/auslagenPreis';
 import { AuslagenHinweis } from '../../components/AuslagenHinweis';
 import type { TourZusatz } from '../../types/db';
+import { ZusatzKennzeichenFeld, ZusatzSlotHinweis } from '../../components/ZusatzKennzeichenFeld';
+import { kennzeichenFuerSlot, mitSlot, slotAusRolle, zusatzSlotSetzen, type KzSlot } from '../../lib/zusatzKennzeichen';
 
 interface Props {
   mail: MailDetail;
@@ -86,7 +88,9 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
   const [neueKategorie, setNeueKategorie] = useState('');
   const [neueAnzahl, setNeueAnzahl] = useState('1');
   const [neueNotiz, setNeueNotiz] = useState('');
-  const [neuesKennzeichen, setNeuesKennzeichen] = useState('');
+  /** Kennzeichen-Platz (Migration 121): hin/rueck folgen der Tour, frei = eigener Text. */
+  const [neuerSlot, setNeuerSlot] = useState<KzSlot | ''>('');
+  const [neuesFreiesKz, setNeuesFreiesKz] = useState('');
   const [neueDauer, setNeueDauer] = useState('');
   // Auslagen-Preis aus der Preisliste des Auftraggebers (Migration 109) —
   // dieselbe Automatik wie im Tour-Detail.
@@ -216,17 +220,16 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
       return;
     }
     const twoSlots = tour.tourenart === 'ABA' || tour.tourenart === 'ABC';
-    let kennzeichen: string | null = null;
-    if (twoSlots) {
-      const picked = neuesKennzeichen.trim();
-      if (!picked) {
-        setStatusMsg({ kind: 'err', text: 'Bitte das Kennzeichen wählen.' });
-        return;
-      }
-      kennzeichen = picked;
-    } else {
-      kennzeichen = (tour.kennzeichen?.[0]?.trim() || null);
+    const slot: KzSlot | '' = twoSlots ? neuerSlot : (neuerSlot || 'hin');
+    if (!slot) {
+      setStatusMsg({ kind: 'err', text: 'Bitte das Kennzeichen wählen.' });
+      return;
     }
+    if (slot === 'frei' && !neuesFreiesKz.trim()) {
+      setStatusMsg({ kind: 'err', text: 'Bitte das andere Kennzeichen eintragen.' });
+      return;
+    }
+    const kennzeichen = kennzeichenFuerSlot(tour.kennzeichen, slot, neuesFreiesKz);
     // Konflikt je Kennzeichen: Auslage und „Keine Auslagen" schließen sich
     // aus — erst auflösen, dann speichern.
     const konflikt = konfliktBeimHinzufuegen(
@@ -236,7 +239,7 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
     setAdding(true);
     const { data, error: err } = await zusatzEinfuegen({
       tour_id: tour.id, kategorie: keineAuslagen ? KEINE_AUSLAGEN : kategorie, anzahl: werte.anzahl, betrag: werte.betrag,
-      notiz: neueNotiz.trim() || null, kennzeichen,
+      notiz: neueNotiz.trim() || null, kennzeichen, kennzeichen_slot: slot,
       dauer_min: werte.dauer_min, preis_quelle: werte.preis_quelle,
     });
     setAdding(false);
@@ -247,7 +250,8 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
     setNeueAnzahl('1');
     setNeueDauer('');
     setNeueNotiz('');
-    setNeuesKennzeichen('');
+    setNeuerSlot('');
+    setNeuesFreiesKz('');
     setStatusMsg({ kind: 'ok', text: keineAuslagen ? '„Keine Auslagen" eingetragen.' : 'Zusatz hinzugefügt.' });
   }
 
@@ -260,13 +264,26 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
     }, zusatzArten);
     if (slots.length === 0) { setStatusMsg({ kind: 'ok', text: 'Alle Kennzeichen sind bereits geklärt.' }); return; }
     setAdding(true);
-    const { data, error: err } = await supabase.from('tour_zusaetze').insert(slots.map((s) => ({
+    const zeilen = await mitSlot(slots.map((s) => ({
       tour_id: tour.id, kategorie: KEINE_AUSLAGEN, anzahl: 1, betrag: 0, kennzeichen: s.kennzeichen, notiz: null,
-    }))).select('*');
+      ...(s.kennzeichen || s.rolle === 'einzig' ? { kennzeichen_slot: slotAusRolle(s.rolle) } : {}),
+    })));
+    const { data, error: err } = await supabase.from('tour_zusaetze').insert(zeilen).select('*');
     setAdding(false);
     if (err) { setStatusMsg({ kind: 'err', text: err.message }); return; }
     setZusaetze((z) => [...z, ...((data ?? []) as TourZusatz[])]);
     setStatusMsg({ kind: 'ok', text: `„Keine Auslagen" für ${slots.length} Kennzeichen eingetragen.` });
+  }
+
+  /** Bestands-Zusatz ohne Platz zuordnen (Migration 121). */
+  async function zusatzZuordnen(zusatzId: string, slot: KzSlot, text: string | null) {
+    try {
+      await zusatzSlotSetzen(zusatzId, slot, slot === 'frei' ? text : null);
+      const { data } = await supabase.from('tour_zusaetze').select('*').eq('tour_id', tourId).order('created_at');
+      setZusaetze((data ?? []) as TourZusatz[]);
+    } catch (e) {
+      setStatusMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Zuordnen fehlgeschlagen' });
+    }
   }
 
   async function handleDelete(id: string) {
@@ -374,20 +391,12 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
                 <section className="space-y-2">
                   <h3 className="text-sm font-semibold text-maja-navy">Neuer Zusatz</h3>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {twoSlots && (
-                      <div>
-                        <label htmlFor="z-kz" className="label">Kennzeichen *</label>
-                        <select id="z-kz" className="input"
-                                value={neuesKennzeichen}
-                                onChange={(e) => setNeuesKennzeichen(e.target.value)}>
-                          <option value="">— wählen —</option>
-                          {(tour.kennzeichen ?? []).map((k) => (
-                            <option key={k} value={k}>{k}</option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                    <div className={twoSlots ? '' : 'sm:col-span-2'}>
+                    <ZusatzKennzeichenFeld
+                      id="z-kz" tourenart={tour.tourenart} tourKennzeichen={tour.kennzeichen}
+                      slot={twoSlots ? neuerSlot : (neuerSlot || 'hin')} freierText={neuesFreiesKz}
+                      onSlot={setNeuerSlot} onFreierText={setNeuesFreiesKz}
+                    />
+                    <div>
                       <label htmlFor="z-kat" className="label">Kategorie *</label>
                       <select id="z-kat" className="input"
                               value={neueKategorie}
@@ -474,7 +483,10 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
                               <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:!bg-slate-600 dark:!text-slate-100">
                                 Keine Auslagen
                               </span>
-                              <span className="flex-1 text-xs text-maja-muted">{z.kennzeichen ?? 'alle Kennzeichen'}</span>
+                              <span className="flex-1 text-xs text-maja-muted">{z.kennzeichen ?? 'alle Kennzeichen'}
+                                <ZusatzSlotHinweis zusatzId={z.id} slot={z.kennzeichen_slot} tourenart={tour.tourenart} tourKennzeichen={tour.kennzeichen}
+                                                   bearbeitbar onZuordnen={(sl) => void zusatzZuordnen(z.id, sl, z.kennzeichen)} />
+                              </span>
                               <button type="button" onClick={() => void handleDelete(z.id)}
                                       className="rounded p-1 text-red-600 hover:bg-red-50" aria-label={'„Keine Auslagen" löschen'}>
                                 <XIcon className="h-4 w-4" />
@@ -493,6 +505,8 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
                                   {z.kennzeichen}
                                 </span>
                               )}
+                              <ZusatzSlotHinweis zusatzId={z.id} slot={z.kennzeichen_slot} tourenart={tour.tourenart} tourKennzeichen={tour.kennzeichen}
+                                                 bearbeitbar onZuordnen={(sl) => void zusatzZuordnen(z.id, sl, z.kennzeichen)} />
                               <span className="font-medium">{z.kategorie}</span>
                               {z.dauer_min != null && <span className="text-maja-muted"> ({formatDauer(z.dauer_min)})</span>}
                               <span className="text-maja-muted">: </span>

@@ -58,6 +58,8 @@ const FELD_LABEL: Record<string, string> = {
   niederlassung_id: 'Niederlassung',
   // Migration 120 — nur Admin (das Protokoll ist ohnehin nur für Admins lesbar).
   interne_info: 'Interne Info (nur Admin)',
+  // Migration 121
+  zusaetze_kennzeichen: 'Kennzeichen der Zusätze',
   ansprechpartner_start: 'Ansprechpartner Start',
   ansprechpartner_ziel: 'Ansprechpartner Ziel',
   ansprechpartner_rueckfuehrung: 'Ansprechpartner Rückführung',
@@ -80,6 +82,8 @@ export function aenderungSatz(
   if (quelle === 'auslagen') return wertNeu ?? '„Keine Auslagen" geändert';
   // Leerfahrt (Migration 114/120): fertiger Satz, z.B. „Grund: Leerfahrt – Fahrzeug defekt".
   if (quelle === 'leerfahrt') return wertNeu ?? 'Leerfahrt geändert';
+  // Zusätze folgen dem Kennzeichen (Migration 121): fertiger Satz.
+  if (quelle === 'kennzeichen') return wertNeu ?? 'Kennzeichen der Zusätze angepasst';
   if (quelle === 'aufteilung') {
     return wertAlt ? `${wertNeu ?? ''} (vorher ${wertAlt})` : (wertNeu ?? 'Aufteilung');
   }

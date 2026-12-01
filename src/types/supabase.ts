@@ -977,6 +977,8 @@ export type Database = {
           preis_quelle: string | null;
           herkunft: 'leerfahrt' | null;
           created_at: string;
+          /** Migration 121: Platz des Kennzeichens an der Tour (NULL = Bestand, nicht zugeordnet). */
+          kennzeichen_slot?: 'hin' | 'rueck' | 'frei' | null;
         };
         Insert: {
           id?: string;
@@ -986,6 +988,7 @@ export type Database = {
           betrag: number;
           notiz?: string | null;
           kennzeichen?: string | null;
+          kennzeichen_slot?: 'hin' | 'rueck' | 'frei' | null;
           dauer_min?: number | null;
           preis_quelle?: string | null;
           herkunft?: 'leerfahrt' | null;
@@ -999,6 +1002,7 @@ export type Database = {
           betrag?: number;
           notiz?: string | null;
           kennzeichen?: string | null;
+          kennzeichen_slot?: 'hin' | 'rueck' | 'frei' | null;
           dauer_min?: number | null;
           preis_quelle?: string | null;
           herkunft?: 'leerfahrt' | null;
@@ -2606,6 +2610,11 @@ export type Database = {
       };
       tour_leerfahrt_setzen: {
         Args: { p_tour_id: string; p_an: boolean };
+        Returns: Json;
+      };
+      // Migration 121
+      tour_kennzeichen_vorschau: {
+        Args: { p_tour_id: string; p_kennzeichen: string[] };
         Returns: Json;
       };
       // Migration 120

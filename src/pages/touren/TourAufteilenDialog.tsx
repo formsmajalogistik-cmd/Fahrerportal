@@ -35,7 +35,7 @@ interface Props {
   onDone: (e: AufteilungsErgebnis) => void;
 }
 
-interface ZusatzRow { id: string; kategorie: string; betrag: number; anzahl: number | null; notiz: string | null; kennzeichen: string | null }
+interface ZusatzRow { id: string; kategorie: string; betrag: number; anzahl: number | null; notiz: string | null; kennzeichen: string | null; kennzeichen_slot?: 'hin' | 'rueck' | 'frei' | null }
 interface EntwurfRow {
   id: string; created_at: string;
   template: { name: string } | null;
@@ -80,7 +80,7 @@ export function TourAufteilenDialog({ tourId, fahrer, zugaenge, onClose, onDone 
       const [tRes, sRes, zRes, eRes, wRes] = await Promise.all([
         supabase.from('touren').select('*').eq('id', tourId).single(),
         supabase.rpc('tour_aufteilung_sperrgrund', { p_tour_id: tourId }),
-        supabase.from('tour_zusaetze').select('id, kategorie, betrag, anzahl, notiz, kennzeichen').eq('tour_id', tourId).order('created_at'),
+        supabase.from('tour_zusaetze').select('*').eq('tour_id', tourId).order('created_at'),
         supabase.from('ausgefuellte_formulare')
           .select('id, created_at, template:template_id (name), fahrer:fahrer_id (vorname, nachname, user:user_id (email, vorname, nachname))')
           .eq('status', 'draft').eq('daten->>_tour_id', tourId),

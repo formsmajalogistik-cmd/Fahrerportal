@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase';
+import { mitSlot } from './zusatzKennzeichen';
 import {
   berechneAuslage, betragText, istZeitbasiert, kategorieSchluessel, parseDauer, regelAusZeile,
   type AuslagenErgebnis, type AuslagenRegel,
@@ -196,8 +197,11 @@ export async function rechnungsnummernDerTour(tourId: string): Promise<string[]>
 export async function zusatzEinfuegen(zeile: {
   tour_id: string; kategorie: string; anzahl: number; betrag: number; notiz: string | null;
   kennzeichen: string | null; dauer_min: number | null; preis_quelle: 'preisliste' | 'manuell' | null;
+  /** Migration 121 — nur gesendet, wenn die Spalte existiert. */
+  kennzeichen_slot?: 'hin' | 'rueck' | 'frei' | null;
 }) {
-  let res = await supabase.from('tour_zusaetze').insert(zeile).select('*').single();
+  const [mit] = await mitSlot([zeile]);
+  let res = await supabase.from('tour_zusaetze').insert(mit).select('*').single();
   if (res.error && (res.error.code === 'PGRST204' || res.error.code === '42703' || /dauer_min|preis_quelle/.test(res.error.message ?? ''))) {
     const { tour_id, kategorie, anzahl, betrag, notiz, kennzeichen } = zeile;
     res = await supabase.from('tour_zusaetze')

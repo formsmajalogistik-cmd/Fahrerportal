@@ -37,6 +37,8 @@ export function aufteilungsRouten(t: AufteilbareTour): { tour1: string; tour2: s
 export interface ZusatzLite {
   id: string;
   kennzeichen: string | null;
+  /** Migration 121 */
+  kennzeichen_slot?: 'hin' | 'rueck' | 'frei' | null;
 }
 
 /**
@@ -45,6 +47,9 @@ export interface ZusatzLite {
  * eindeutige Zuordnung → der Admin wählt (Default Tour 1).
  */
 export function zusatzZuordnung(z: ZusatzLite, kennzeichen: string[] | null | undefined): TourNr | null {
+  // Migration 121: Platz am Zusatz ist eindeutig (Rück → Tour 2).
+  if (z.kennzeichen_slot === 'hin') return 1;
+  if (z.kennzeichen_slot === 'rueck') return 2;
   const kz = z.kennzeichen?.trim();
   if (!kz) return null;
   const hin = (kennzeichen?.[0] ?? '').trim();

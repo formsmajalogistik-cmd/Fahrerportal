@@ -1,8 +1,8 @@
-import { pw, START, BASIS, standortWaehlen } from './basis.mjs';
+import { pw, START, BASIS, standortWaehlen, festeUhr, TESTTAG_MS } from './basis.mjs';
 const OUT = process.argv[2]; const THEME = process.argv[3] ?? 'light'; const TEIL = process.argv[4] ?? 'alle'; const MOBIL = process.argv[5] === 'mobil';
 // Tourdaten relativ zu heute: Hinweise in der Tourenliste gelten nur für
 // Touren der letzten 7 Tage — feste Kalenderdaten würden den Test veralten lassen.
-const tagVor = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const tagVor = (n) => new Date(TESTTAG_MS - n * 864e5).toISOString().slice(0, 10);
 const TAG = tagVor(3); const TAG_ALT = tagVor(5);
 const TAG_DE = TAG.split('-').reverse().join('.');
 const UID = '00000000-0000-0000-0000-0000000000a1';
@@ -31,6 +31,7 @@ const mitZ = (t) => ({ ...t, zusaetze: zusaetze.filter((z) => z.tour_id === t.id
 const log = { zusatzPosts: [], rechnungen: [], positionen: [] };
 const b = await pw.chromium.launch(START);
 const ctx = await b.newContext({ viewport: MOBIL ? { width: 390, height: 844 } : { width: 1300, height: 1000 }, isMobile: MOBIL });
+await festeUhr(ctx);
 await ctx.addInitScript(([uid, theme]) => { localStorage.setItem('maja-theme', theme); localStorage.setItem('maja-logistik-auth', JSON.stringify({
   access_token: 'x.eyJzdWIiOiJhZG1pbiJ9.y', refresh_token: 'r', token_type: 'bearer', expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: uid, aud: 'authenticated', role: 'authenticated', email: 'a@m.de' } })); }, [UID, THEME]);
@@ -141,16 +142,16 @@ if (TEIL === 'alle' || TEIL === 'posteingang') {
   await pg.locator('#z-kat').waitFor({ timeout: 10000 });
   await pg.locator('#z-kat').selectOption('Keine Auslagen');
   pr('Posteingang: Anzahl/Betrag ausgeblendet', (await pg.locator('#z-anzahl').count()) === 0 && (await pg.locator('#z-betrag').count()) === 0);
-  await pg.locator('#z-kz').selectOption('HB-HI 1');
+  await pg.locator('#z-kz').selectOption('hin');   // Kennzeichen-Platz (Migration 121)
   await pg.getByRole('button', { name: '+ Hinzufügen' }).click();
   await pg.getByText(/hat bereits eine Auslage/).waitFor({ timeout: 5000 });
   pr('Posteingang: Konflikt Hin → Hinweis, nicht gespeichert', log.zusatzPosts.length === 0);
-  await pg.locator('#z-kz').selectOption('HH-AB 1234');
+  await pg.locator('#z-kz').selectOption('rueck');
   await pg.getByRole('button', { name: '+ Hinzufügen' }).click();
   await pg.getByText('„Keine Auslagen" eingetragen.').waitFor({ timeout: 5000 });
   pr('Posteingang: Keine Auslagen für Rück ohne Anzahl/Wert/Anhang', log.zusatzPosts.length === 1 && log.zusatzPosts[0].kennzeichen === 'HH-AB 1234');
   await pg.locator('#z-kat').selectOption('Tankauslagen');
-  await pg.locator('#z-kz').selectOption('HH-AB 1234');
+  await pg.locator('#z-kz').selectOption('rueck');
   await pg.locator('#z-betrag').fill('20');
   await pg.getByRole('button', { name: '+ Hinzufügen' }).click();
   await pg.getByText(/ist „Keine Auslagen" eingetragen\. Bitte zuerst entfernen/).waitFor({ timeout: 5000 });

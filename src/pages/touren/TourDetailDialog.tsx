@@ -121,6 +121,8 @@ import { merkeTourAdressen } from '../../lib/feldVorschlaege';
 import { BestaetigenGeaendertHinweis } from '../../components/BestaetigenGeaendertHinweis';
 import { InterneInfoTitel } from '../../components/InterneInfo';
 import { interneInfoVorhanden, ladeAdminInfos, speichereInterneInfo } from '../../lib/interneInfo';
+import { ZusatzKennzeichenFeld, ZusatzSlotHinweis } from '../../components/ZusatzKennzeichenFeld';
+import { kennzeichenFuerSlot, kennzeichenHinweis, kennzeichenVorschau, zusatzSlotSetzen, type KzSlot } from '../../lib/zusatzKennzeichen';
 import {
   ABC_WARNUNG_TEXT, automatischeTourenart, brauchtAbcWarnung,
 } from '../../lib/tourenartAutomatik';
@@ -441,7 +443,9 @@ export function TourDetailDialog({
   const [neueKategorie, setNeueKategorie] = useState('');
   const [neueAnzahl, setNeueAnzahl]       = useState<string>('1');
   const [neueNotiz, setNeueNotiz]         = useState('');
-  const [neuesKennzeichen, setNeuesKennzeichen] = useState('');
+  /** Kennzeichen-Platz des neuen Zusatzes (Migration 121): hin/rueck folgen der Tour, frei = eigener Text. */
+  const [neuerSlot, setNeuerSlot] = useState<KzSlot | ''>('');
+  const [neuesFreiesKz, setNeuesFreiesKz] = useState('');
   const [neueDauer, setNeueDauer]         = useState('');
   const [addingZusatz, setAddingZusatz] = useState(false);
   // Auslagen-Preis aus der Preisliste des Auftraggebers (Migration 109).
@@ -872,6 +876,12 @@ export function TourDetailDialog({
     if (kzHin || kzRueck) kennzeichen.push(kzHin);
     if (kzRueck) kennzeichen.push(kzRueck);
 
+    // Kennzeichen geändert? Vorab ermitteln, welche Zusätze folgen bzw.
+    // schon abgerechnet sind (Migration 121) — Hinweis nach dem Speichern.
+    const kzAlt = (tour.kennzeichen ?? []).map((k) => k.trim());
+    const kzGeaendert = kennzeichen.length !== kzAlt.length || kennzeichen.some((k, i) => k !== kzAlt[i]);
+    const kzVorschau = kzGeaendert && isAdmin ? await kennzeichenVorschau(tour.id, kennzeichen) : null;
+
     setSaving(true);
     // Protokoll-Felder normalisieren — bei Status 'abgeschlossen' wird der
     // Greimel-Zugang freigegeben (siehe unten).
@@ -1084,6 +1094,9 @@ export function TourDetailDialog({
       }
     }
 
+    const kzHinweis = kennzeichenHinweis(kzVorschau);
+    if (kzHinweis) agHinweis += ` ${kzHinweis}`;
+
     setSaving(false);
     setEditing(false);
     setDraft(null);
@@ -1170,17 +1183,18 @@ export function TourDetailDialog({
     // AB-Touren wird automatisch das einzige Kennzeichen genommen (oder
     // NULL, falls keins erfasst ist).
     const twoSlots = tour.tourenart === 'ABA' || tour.tourenart === 'ABC';
-    let kennzeichen: string | null = null;
-    if (twoSlots) {
-      const picked = neuesKennzeichen.trim();
-      if (!picked) {
-        setStatusMsg({ kind: 'err', text: 'Bitte das Kennzeichen wählen.' });
-        return;
-      }
-      kennzeichen = picked;
-    } else {
-      kennzeichen = (tour.kennzeichen?.[0]?.trim() || null);
+    // Platz statt Text-Kopie (Migration 121): Hin/Rück folgen dem Kennzeichen
+    // der Tour — auch wenn es erst später eingetragen oder korrigiert wird.
+    const slot: KzSlot | '' = twoSlots ? neuerSlot : (neuerSlot || 'hin');
+    if (!slot) {
+      setStatusMsg({ kind: 'err', text: 'Bitte das Kennzeichen wählen.' });
+      return;
     }
+    if (slot === 'frei' && !neuesFreiesKz.trim()) {
+      setStatusMsg({ kind: 'err', text: 'Bitte das andere Kennzeichen eintragen.' });
+      return;
+    }
+    const kennzeichen = kennzeichenFuerSlot(tour.kennzeichen, slot, neuesFreiesKz);
     if (keineAuslagen) {
       const konflikt = konfliktBeimHinzufuegen(
         { tourenart: tour.tourenart, kennzeichen: tour.kennzeichen ?? [], zusaetze }, { kategorie, kennzeichen }, zusatzArten,
@@ -1196,6 +1210,7 @@ export function TourDetailDialog({
       betrag: werte.betrag,
       notiz: neueNotiz.trim() || null,
       kennzeichen,
+      kennzeichen_slot: slot,
       dauer_min: werte.dauer_min,
       preis_quelle: werte.preis_quelle,
     });
@@ -1210,9 +1225,22 @@ export function TourDetailDialog({
     setNeueAnzahl('1');
     setNeueDauer('');
     setNeueNotiz('');
-    setNeuesKennzeichen('');
+    setNeuerSlot('');
+    setNeuesFreiesKz('');
     setStatusMsg(null);
     onChanged();
+  }
+
+  /** Bestands-Zusatz (ohne Platz) einem Kennzeichen der Tour zuordnen (Migration 121). */
+  async function zusatzZuordnen(zusatzId: string, slot: KzSlot, text: string | null) {
+    if (guard()) return;
+    try {
+      await zusatzSlotSetzen(zusatzId, slot, slot === 'frei' ? text : null);
+      await zusaetzeNeuLaden();
+      onChanged();
+    } catch (e) {
+      setStatusMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Zuordnen fehlgeschlagen' });
+    }
   }
 
   async function handleDeleteZusatz(id: string) {
@@ -1533,37 +1561,18 @@ export function TourDetailDialog({
           // pro Zusatz das passende. AB-Touren ohne Wahl-UI bleiben
           // visuell wie bisher.
           const twoSlots = tour.tourenart === 'ABA' || tour.tourenart === 'ABC';
-          const kennzeichenOpts = (tour.kennzeichen ?? []).filter((k) => k.trim());
           const labels = twoSlots ? abschnittLabels(tour) : null;
-          const colsClass = twoSlots
-            ? 'sm:grid-cols-[8rem_1fr_5rem_8rem_1fr_auto]'
-            : 'sm:grid-cols-[1fr_5rem_8rem_1fr_auto]';
+          // Kennzeichen-Spalte immer (Migration 121: auch bei AB „anderes Kennzeichen").
+          const colsClass = 'sm:grid-cols-[10rem_1fr_5rem_8rem_1fr_auto]';
           return (
           <div className="card mb-3 space-y-3 p-4">
             <div className={`grid gap-2 ${colsClass} sm:items-end`}>
-              {twoSlots && (
-                <div>
-                  <label htmlFor="z-kz" className="label">Kennzeichen</label>
-                  <select
-                    id="z-kz"
-                    className="input"
-                    value={neuesKennzeichen}
-                    onChange={(e) => setNeuesKennzeichen(e.target.value)}
-                  >
-                    <option value="">— wählen —</option>
-                    {kennzeichenOpts[0] && (
-                      <option value={kennzeichenOpts[0]}>
-                        {kennzeichenOpts[0]} ({labels?.ab.short ?? 'Hin'})
-                      </option>
-                    )}
-                    {kennzeichenOpts[1] && (
-                      <option value={kennzeichenOpts[1]}>
-                        {kennzeichenOpts[1]} ({labels?.bc.short ?? 'Rück'})
-                      </option>
-                    )}
-                  </select>
-                </div>
-              )}
+              <ZusatzKennzeichenFeld
+                id="z-kz" tourenart={tour.tourenart} tourKennzeichen={tour.kennzeichen}
+                slot={twoSlots ? neuerSlot : (neuerSlot || 'hin')} freierText={neuesFreiesKz}
+                onSlot={setNeuerSlot} onFreierText={setNeuesFreiesKz}
+                hinLabel={labels?.ab.short ?? 'Hin'} rueckLabel={labels?.bc.short ?? 'Rück'}
+              />
               <div>
                 <label htmlFor="z-kat" className="label">Kategorie</label>
                 <select
@@ -1634,7 +1643,7 @@ export function TourDetailDialog({
                 type="button"
                 className="btn-primary"
                 onClick={() => void handleAddZusatz()}
-                disabled={addingZusatz || !neueKategorie || (!automatik.betrag && !istKeineAuslagen(neueKategorie)) || (twoSlots && !neuesKennzeichen)}
+                disabled={addingZusatz || !neueKategorie || (!automatik.betrag && !istKeineAuslagen(neueKategorie)) || (twoSlots && !neuerSlot)}
               >
                 {addingZusatz ? '…' : '+ Hinzufügen'}
               </button>
@@ -1683,6 +1692,8 @@ export function TourDetailDialog({
                           Keine Auslagen
                         </span>
                         <span className="text-xs text-maja-muted">{z.kennzeichen ?? 'alle Kennzeichen'}</span>
+                        <ZusatzSlotHinweis zusatzId={z.id} slot={z.kennzeichen_slot} tourenart={tour.tourenart} tourKennzeichen={tour.kennzeichen}
+                                           bearbeitbar={isAdmin} onZuordnen={(sl) => void zusatzZuordnen(z.id, sl, z.kennzeichen)} />
                       </span>
                       {isAdmin && (
                         <button type="button" onClick={() => void handleDeleteZusatz(z.id)} aria-label={'„Keine Auslagen" löschen'}
@@ -1708,6 +1719,8 @@ export function TourDetailDialog({
                             <span className="text-maja-muted"> — </span>
                           </>
                         )}
+                        <ZusatzSlotHinweis zusatzId={z.id} slot={z.kennzeichen_slot} tourenart={tour.tourenart} tourKennzeichen={tour.kennzeichen}
+                                           bearbeitbar={isAdmin} onZuordnen={(sl) => void zusatzZuordnen(z.id, sl, z.kennzeichen)} />
                         <span className="font-medium">{z.kategorie}</span>
                         {z.dauer_min != null && <span className="text-maja-muted"> ({formatDauer(z.dauer_min)})</span>}
                         <span className="text-maja-muted">: </span>

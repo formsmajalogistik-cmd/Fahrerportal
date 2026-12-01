@@ -29,6 +29,7 @@ import { supabase } from './supabase';
 import { inStuecken, ladeInBloecken } from './ladeInBloecken';
 import { parseRechnungsformat, type ZusaetzeDarstellung } from './rechnungsformat';
 import { fahrzeugWertGleich } from './fahrzeugAbgleich';
+import { mitSlot, slotAusRolle } from './zusatzKennzeichen';
 import {
   KEINE_AUSLAGEN, istKeineAuslagen, ladeZusatzArten, zaehltAlsAuslage, type ZusatzArten,
 } from './zusatzArten';
@@ -463,14 +464,18 @@ export async function rechnungstageDerTouren(ids: string[]): Promise<string[]> {
  * „Leerfahrt entfernen" nimmt genau diese Einträge wieder weg.
  */
 export async function keineAuslagenAnlegen(
-  eintraege: Array<{ tourId: string; kennzeichen: string | null }>,
+  eintraege: Array<{ tourId: string; kennzeichen: string | null; slot?: 'hin' | 'rueck' }>,
   herkunft?: 'leerfahrt',
 ): Promise<number> {
   if (eintraege.length === 0) return 0;
-  const { error } = await supabase.from('tour_zusaetze').insert(eintraege.map((e) => ({
+  // Migration 121: mit Kennzeichen-Platz, damit „Keine Auslagen" einem
+  // später eingetragenen/korrigierten Kennzeichen folgt.
+  const zeilen = await mitSlot(eintraege.map((e) => ({
     tour_id: e.tourId, kategorie: KEINE_AUSLAGEN, anzahl: 1, betrag: 0, kennzeichen: e.kennzeichen, notiz: null,
     ...(herkunft ? { herkunft } : {}),
+    ...(e.slot ? { kennzeichen_slot: e.slot } : {}),
   })));
+  const { error } = await supabase.from('tour_zusaetze').insert(zeilen);
   if (error) throw new Error(error.message);
   return eintraege.length;
 }
@@ -493,7 +498,11 @@ export async function keineAuslagenFuerUngeklaerte(tourIds: string[], nurKennzei
       if (gesehen.has(k)) return false;
       gesehen.add(k);
       return true;
-    }).map((s) => ({ tourId: t.id, kennzeichen: s.kennzeichen }));
+    }).map((s) => ({
+      tourId: t.id, kennzeichen: s.kennzeichen,
+      // Ohne Kennzeichen bei ABA/ABC gilt der Eintrag für alle → kein Platz.
+      ...(s.kennzeichen || s.rolle === 'einzig' ? { slot: slotAusRolle(s.rolle) } : {}),
+    }));
   });
   return keineAuslagenAnlegen(eintraege, herkunft);
 }
