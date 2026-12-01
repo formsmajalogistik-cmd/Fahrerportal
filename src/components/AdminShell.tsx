@@ -4,6 +4,7 @@ import { MajaLogo } from './Brand';
 import { ProfilMenu } from './ProfilMenu';
 import { OfflineBanner } from './OfflineBanner';
 import { PdfPreviewProvider } from './PdfPreviewProvider';
+import { VersandGroesseProvider } from './VersandGroesseProvider';
 import { useEingaengeNotifications } from '../sync/EingaengeContext';
 import { FuehrerscheinNavWidget } from './FuehrerscheinNavWidget';
 import { supabase } from '../lib/supabase';
@@ -221,6 +222,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8 xl:max-w-7xl">{children}</main>
       </div>
       <PdfPreviewProvider />
+      <VersandGroesseProvider />
     </div>
   );
 }

@@ -13,6 +13,9 @@
     { "source": "/api/email-patch",     "destination": "/api/emails" },
     { "source": "/((?!api/).*)", "destination": "/" }
   ],
+  "functions": {
+    "api/emails.ts": { "maxDuration": 300 }
+  },
   "crons": [
     { "path": "/api/cron-release-greimel", "schedule": "0 1 * * *" }
   ]

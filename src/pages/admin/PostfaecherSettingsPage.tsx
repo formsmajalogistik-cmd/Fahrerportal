@@ -4,6 +4,7 @@ import {
   loadMailboxes, saveMailbox, type MailboxConfig,
 } from '../../lib/mailboxSettings';
 import { listEmails } from '../../lib/emails';
+import { ladeMailGrenzen, speichereMailGrenzen, STANDARD_MAX_MB, STANDARD_WARN_MB } from '../../lib/mailVersand';
 
 /**
  * Admin-Einstellung: bis zu zwei E-Mail-Postfächer, die der
@@ -80,6 +81,7 @@ export function PostfaecherSettingsPage() {
           freigeschaltet sein.
         </p>
       </div>
+      <MailGroesseKarte />
       <div className="space-y-4">
         {items.map((cfg, idx) => {
           const status = testStatus[cfg.key];
@@ -139,6 +141,53 @@ export function PostfaecherSettingsPage() {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** Grenzen für große Mails (lib/mailVersand): Hinweis-Schwelle + Postfach-Grenze. */
+function MailGroesseKarte() {
+  const [warn, setWarn] = useState('');
+  const [max, setMax] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let ab = false;
+    void ladeMailGrenzen().then((g) => { if (!ab) { setWarn(String(g.warnMb)); setMax(String(g.maxMb)); } });
+    return () => { ab = true; };
+  }, []);
+  async function speichern() {
+    const w = Number(warn.replace(',', '.')); const m = Number(max.replace(',', '.'));
+    if (!(w > 0) || !(m > 0) || m > 150) { setMsg({ ok: false, text: 'Bitte Werte in MB angeben (Postfach-Grenze höchstens 150).' }); return; }
+    try {
+      await speichereMailGrenzen({ warnMb: Math.min(w, m), maxMb: m });
+      setMsg({ ok: true, text: 'Gespeichert.' });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Fehler beim Speichern' });
+    }
+  }
+  return (
+    <div className="card space-y-3 p-4" data-testid="mail-groesse">
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-base font-semibold text-maja-navy">Große E-Mails</h3>
+        {msg && <span className={`text-xs ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{msg.text}</span>}
+      </div>
+      <p className="text-xs text-maja-muted">
+        Anhänge werden in Teilstücken übertragen — die App selbst hat keine 3-MB-Grenze mehr. Ab der Hinweis-Schwelle
+        fragt die App nach (trotzdem senden, Bilder verkleinern oder auf mehrere Mails aufteilen). Die Postfach-Grenze
+        ist in Exchange Online standardmäßig {STANDARD_MAX_MB} MB und lässt sich im Exchange Admin Center bis 150 MB erhöhen;
+        hier bitte den dort eingestellten Wert eintragen.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor="mail-warn" className="label">Hinweis ab (MB)</label>
+          <input id="mail-warn" className="input" inputMode="decimal" value={warn} placeholder={String(STANDARD_WARN_MB)} onChange={(e) => setWarn(e.target.value)} />
+        </div>
+        <div>
+          <label htmlFor="mail-max" className="label">Grenze des Postfachs (MB)</label>
+          <input id="mail-max" className="input" inputMode="decimal" value={max} placeholder={String(STANDARD_MAX_MB)} onChange={(e) => setMax(e.target.value)} />
+        </div>
+      </div>
+      <button type="button" className="btn-primary text-sm" onClick={() => void speichern()}>Speichern</button>
     </div>
   );
 }

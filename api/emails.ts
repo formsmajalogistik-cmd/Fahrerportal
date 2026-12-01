@@ -14,7 +14,15 @@
 //   flag         POST  ?action=flag       body: { mailbox, messageId, flagged }
 //   delete       POST  ?action=delete     body: { mailbox, messageId }
 //   markRead     POST  ?action=markRead   body: { mailbox, messageId, isRead }
-//   eingang-send POST  ?action=eingang-send body: { to[], cc?, subject, body, attachments?[{ name, contentType, onedrive_path }], manualAttachments?[{ name, contentType, content_base64 }] }
+//   eingang-send POST  ?action=eingang-send body: { to[], cc?, subject, body, attachments?[{ name, contentType, onedrive_path, temp? }], manualAttachments?[{ name, contentType, content_base64 }], versand_id? }
+//   anhang-groessen POST ?action=anhang-groessen body: { paths[] } → { groessen: { [path]: bytes|null } }
+//
+// Versand (send, reply, eingang-send) läuft über Entwurf → Anhänge →
+// Senden (server-lib/graph sendeMailUeberEntwurf): Anhänge ≥ 3 MB per
+// Upload-Session, keine Größengrenze außer der des Postfachs. Anhänge, die
+// schon in OneDrive liegen, schickt der Browser nur als Pfad; eigene Dateien
+// lädt er vorher in Teilstücken nach Maja-Logistik/_Versand/ (temp: true —
+// nach erfolgreichem Versand gelöscht). versand_id verhindert Doppelversand.
 //
 // Alle Aktionen prüfen Admin-Auth + Mailbox-Whitelist (sofern Mailbox-Argument).
 // eingang-send nutzt das im env hinterlegte ONEDRIVE_USER_EMAIL und lädt
@@ -27,9 +35,9 @@ import { assertCanAccessPdfPath } from '../server-lib/formularAuth.js';
 import { buildTourAenderungMail } from '../server-lib/tourAenderungMail.js';
 import { parseVersandBeleg, versandProtokollieren } from '../server-lib/belegVersand.js';
 import {
-  downloadFile, forwardMail, getAttachmentBase64, getAttachmentBytes, getMessage,
+  deleteFile, downloadFile, forwardMail, getAttachmentBase64, getAttachmentBytes, getItemMeta, getMessage,
   listConversationMessages, listFolders, listGesendeteMails, listMessages, moveMessage, patchMessage,
-  replyMail, sendMail, sendMailFrom,
+  sendeMailUeberEntwurf, sendMail, VersandFehler,
 } from '../server-lib/graph.js';
 
 interface Req {
@@ -76,6 +84,44 @@ function decodeAttachments(v: unknown): Array<{ name: string; contentType: strin
   return out;
 }
 
+/** Ordner für vom Browser hochgeladene Versand-Anhänge (nach dem Versand gelöscht). */
+const VERSAND_TEMP = 'Maja-Logistik/_Versand/';
+function versandIdAus(v: unknown): string | null {
+  return typeof v === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : null;
+}
+interface OnedriveAnhang { name: string; contentType: string; path: string; temp: boolean }
+function onedriveAnhaengeAus(v: unknown): OnedriveAnhang[] {
+  if (!Array.isArray(v)) return [];
+  type Raw = { name?: unknown; contentType?: unknown; onedrive_path?: unknown; temp?: unknown };
+  return (v as Raw[])
+    .filter((a) => typeof a.onedrive_path === 'string' && a.onedrive_path.trim() !== ''
+      // Segmentweise Traversal-Prüfung (siehe server-lib/paths) — vorher
+      // fiel ein Anhang mit „…" im Kennzeichen hier STILL weg.
+      && !istUnsichererPfad(a.onedrive_path))
+    .map((a) => {
+      const path = a.onedrive_path as string;
+      return {
+        path,
+        name: typeof a.name === 'string' ? a.name : path.split('/').pop() ?? 'anhang',
+        contentType: typeof a.contentType === 'string' ? a.contentType : 'application/octet-stream',
+        temp: a.temp === true && path.startsWith(VERSAND_TEMP),
+      };
+    });
+}
+async function tempAnhaengeLoeschen(list: OnedriveAnhang[]): Promise<void> {
+  for (const a of list.filter((x) => x.temp)) {
+    try { await deleteFile(a.path); } catch (e) { console.warn('[/api/emails] Temp-Anhang nicht gelöscht', a.path, e instanceof Error ? e.message : e); }
+  }
+}
+function versandFehlerText(err: unknown): string {
+  if (err instanceof VersandFehler) {
+    if (err.schritt === 'anhang') return `Anhang konnte nicht hochgeladen werden — es wurde nichts gesendet. Bitte erneut versuchen. (${err.message})`;
+    if (err.schritt === 'entwurf') return `Mail konnte nicht vorbereitet werden — es wurde nichts gesendet. (${err.message})`;
+    return err.message;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 async function downloadWithRetry(path: string, attempts: number): Promise<Uint8Array | null> {
   for (let i = 0; i < attempts; i += 1) {
     try {
@@ -93,6 +139,17 @@ async function downloadWithRetry(path: string, attempts: number): Promise<Uint8A
     }
   }
   return null;
+}
+
+async function onedriveLaden(list: OnedriveAnhang[]): Promise<{ attachments: Array<{ name: string; contentType: string; bytes: Uint8Array }>; failed: string[] }> {
+  const attachments: Array<{ name: string; contentType: string; bytes: Uint8Array }> = [];
+  const failed: string[] = [];
+  for (const a of list) {
+    const bytes = await downloadWithRetry(a.path, 3);
+    if (!bytes) { failed.push(a.name); continue; }
+    attachments.push({ name: a.name, contentType: a.contentType, bytes });
+  }
+  return { attachments, failed };
 }
 
 export default async function handler(req: Req, res: Res) {
@@ -235,11 +292,15 @@ export default async function handler(req: Req, res: Res) {
       const cc = asStringArray(body.cc);
       const subject = asString(body.subject) ?? '';
       const bodyHtml = asString(body.bodyHtml) ?? '';
-      await sendMailFrom({
+      const od = onedriveAnhaengeAus(body.attachments_onedrive);
+      const geladen = await onedriveLaden(od);
+      const r = await sendeMailUeberEntwurf({
         mailbox, to, cc: cc.length > 0 ? cc : undefined, subject, bodyHtml,
-        attachments: decodeAttachments(body.attachments),
-      });
-      res.status(200).json({ ok: true });
+        attachments: [...decodeAttachments(body.attachments), ...geladen.attachments],
+        versandId: versandIdAus(body.versand_id),
+      }).catch((e) => { throw new HttpError(e instanceof VersandFehler && e.status === 413 ? 413 : 502, versandFehlerText(e)); });
+      await tempAnhaengeLoeschen(od);
+      res.status(200).json({ ok: true, bereits_gesendet: r.bereitsGesendet, missing: geladen.failed });
       return;
     }
 
@@ -251,13 +312,27 @@ export default async function handler(req: Req, res: Res) {
       const bodyHtml = asString(body.bodyHtml) ?? '';
       const to = asStringArray(body.to);
       const cc = asStringArray(body.cc);
-      await replyMail({
-        mailbox, messageId, bodyHtml,
-        to: to.length > 0 ? to : undefined,
+      const od = onedriveAnhaengeAus(body.attachments_onedrive);
+      const geladen = await onedriveLaden(od);
+      const r = await sendeMailUeberEntwurf({
+        mailbox, antwortAuf: messageId, bodyHtml, to,
         cc: cc.length > 0 ? cc : undefined,
-        attachments: decodeAttachments(body.attachments),
-      });
-      res.status(200).json({ ok: true });
+        attachments: [...decodeAttachments(body.attachments), ...geladen.attachments],
+        versandId: versandIdAus(body.versand_id),
+      }).catch((e) => { throw new HttpError(502, versandFehlerText(e)); });
+      await tempAnhaengeLoeschen(od);
+      res.status(200).json({ ok: true, bereits_gesendet: r.bereitsGesendet, missing: geladen.failed });
+      return;
+    }
+
+    if (action === 'anhang-groessen') {
+      // Größen von OneDrive-Anhängen vor dem Versand (Gesamtgröße/Hinweis).
+      const paths = asStringArray(body.paths).filter((p) => !istUnsichererPfad(p)).slice(0, 100);
+      const groessen: Record<string, number | null> = {};
+      for (const p of paths) {
+        try { groessen[p] = (await getItemMeta(p))?.size ?? null; } catch { groessen[p] = null; }
+      }
+      res.status(200).json({ groessen });
       return;
     }
 
@@ -369,16 +444,9 @@ export default async function handler(req: Req, res: Res) {
         absender: fromMailbox ?? process.env.ONEDRIVE_USER_EMAIL ?? null,
       };
       try {
-        type RawAtt = { name?: unknown; contentType?: unknown; onedrive_path?: unknown };
-        const requested = Array.isArray(body.attachments)
-          ? (body.attachments as RawAtt[]).filter((a) =>
-              typeof a.onedrive_path === 'string'
-              && (a.onedrive_path as string).trim() !== ''
-              // Segmentweise Traversal-Prüfung (siehe server-lib/paths) — vorher
-              // fiel ein Anhang mit „…" im Kennzeichen hier STILL weg.
-              && !istUnsichererPfad(a.onedrive_path as string),
-            )
-          : [];
+        const requested = onedriveAnhaengeAus(body.attachments)
+          // Temporäre Versand-Anhänge nur vom Admin.
+          .map((a) => (user.role === 'admin' ? a : { ...a, temp: false }));
         // Nicht-Admins (Fahrer beim Submit): jeder Anhang-Pfad muss zu einem
         // per RLS sichtbaren EIGENEN Formular gehören — sonst könnte ein
         // manipulierter Request beliebige OneDrive-PDFs exfiltrieren.
@@ -390,7 +458,7 @@ export default async function handler(req: Req, res: Res) {
               throw new HttpError(400, 'formular_id fehlt (für Anhänge erforderlich)');
             }
             for (const a of requested) {
-              await assertCanAccessPdfPath(user, token, formularId, a.onedrive_path as string);
+              await assertCanAccessPdfPath(user, token, formularId, a.path);
             }
           }
           const manual = body.manualAttachments;
@@ -398,16 +466,7 @@ export default async function handler(req: Req, res: Res) {
             throw new HttpError(403, 'Manuelle Anhänge nur für Admins');
           }
         }
-        const attachments: Array<{ name: string; contentType: string; bytes: Uint8Array }> = [];
-        const failed: string[] = [];
-        for (const a of requested) {
-          const path = a.onedrive_path as string;
-          const name = typeof a.name === 'string' ? a.name : path.split('/').pop() ?? 'anhang';
-          const ctype = typeof a.contentType === 'string' ? a.contentType : 'application/octet-stream';
-          const bytes = await downloadWithRetry(path, 3);
-          if (!bytes) { failed.push(name); continue; }
-          attachments.push({ name, contentType: ctype, bytes });
-        }
+        const { attachments, failed } = await onedriveLaden(requested);
         // Manuell hinzugefügte Dateien (base64 inline) anhängen. Defense-in-
         // depth-Größencheck: das clientseitige Limit wird hier gespiegelt,
         // damit ein manipulierter Request Graph sendMail nicht sprengt.
@@ -432,14 +491,22 @@ export default async function handler(req: Req, res: Res) {
             bodyHtml = `${bodyHtml}${noteHtml}`;
           }
         }
-        await sendMail({
-          to, cc: cc.length > 0 ? cc : undefined,
-          subject, bodyText,
-          bodyHtml: bodyHtml ?? undefined,
-          from: fromMailbox ?? undefined,
-          attachments,
-        });
-        const versandProtokolliert = versandBeleg
+        let r: { bereitsGesendet: boolean };
+        try {
+          r = await sendeMailUeberEntwurf({
+            mailbox: fromMailbox ?? process.env.ONEDRIVE_USER_EMAIL ?? '',
+            to, cc: cc.length > 0 ? cc : undefined,
+            subject, bodyText,
+            bodyHtml: bodyHtml ?? undefined,
+            attachments,
+            versandId: versandIdAus(body.versand_id),
+          });
+        } catch (e) {
+          throw new HttpError(e instanceof VersandFehler && e.schritt === 'senden' && /zu groß/.test(e.message) ? 413 : 502, versandFehlerText(e));
+        }
+        await tempAnhaengeLoeschen(requested);
+        // Schon gesendet (erneuter Versuch derselben Mail): nicht doppelt protokollieren.
+        const versandProtokolliert = versandBeleg && !r.bereitsGesendet
           ? await versandProtokollieren(token, versandBeleg, 'app', versandDaten)
           : false;
         res.status(200).json({
@@ -448,6 +515,8 @@ export default async function handler(req: Req, res: Res) {
           cc,
           attached: attachments.length,
           missing: failed,
+          bereits_gesendet: r.bereitsGesendet,
+          gesamt_bytes: attachments.reduce((s, a) => s + a.bytes.byteLength, 0),
           versand_protokolliert: versandProtokolliert,
         });
         return;

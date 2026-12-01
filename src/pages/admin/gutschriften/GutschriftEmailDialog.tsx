@@ -57,8 +57,8 @@ const splitList = (s: string) => s.split(/[,;]+/).map((x) => x.trim()).filter(Bo
 // Function-Body liegt bei ~4,5 MB.
 const ALLOWED_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'docx', 'xlsx'];
 const FILE_ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,application/pdf,image/jpeg,image/png';
-const MAX_FILE_BYTES = 3 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 3 * 1024 * 1024;
+const MAX_FILE_BYTES = 150 * 1024 * 1024;  // Graph-Upload-Session (große Mails, lib/mailVersand)
+const MAX_TOTAL_BYTES = 150 * 1024 * 1024; // tatsächliche Grenze: Postfach (Rückfrage beim Senden)
 
 interface ManualFile { id: string; file: File }
 

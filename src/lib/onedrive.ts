@@ -525,6 +525,104 @@ export interface SendEmailResult {
   attached: number;
   /** Rechnung/Gutschrift: Versand serverseitig im Verlauf gespeichert. */
   versand_protokolliert?: boolean;
+  /** Erneuter Versuch derselben Mail: lag schon im Gesendet-Ordner, nicht doppelt gesendet. */
+  bereits_gesendet?: boolean;
+  /** Anzahl gesendeter Mails (> 1, wenn aufgeteilt). */
+  mails?: number;
+}
+
+// ---------------------------------------------------------------- Große Mails
+// (lib/mailVersand) — Anhänge vorbereiten: Größen ermitteln, ab der
+// Hinweis-Schwelle nachfragen, Bilder ggf. verkleinern, eigene Dateien in
+// Teilstücken nach OneDrive (_Versand) laden, ggf. auf mehrere Mails aufteilen.
+
+export interface OnedriveVersandAnhang { name: string; contentType: string; onedrive_path: string; temp?: boolean }
+export interface EingebetteterAnhang { name: string; contentType: string; content_base64: string }
+export interface VersandGruppe { onedrive: OnedriveVersandAnhang[]; eingebettet: EingebetteterAnhang[] }
+
+function base64ZuBlob(b64: string, type: string): Blob {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+async function anhangGroessen(paths: string[]): Promise<Record<string, number | null>> {
+  if (paths.length === 0) return {};
+  try {
+    const resp = await fetchWithAuthRetry('/api/emails?action=anhang-groessen', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'anhang-groessen', paths }),
+    });
+    if (!resp.ok) return {};
+    return ((await resp.json()) as { groessen?: Record<string, number | null> }).groessen ?? {};
+  } catch { return {}; }
+}
+
+/** Dateiname für den Upload-Ordner (keine Pfadzeichen). */
+function sichererName(n: string, i: number): string {
+  const s = n.replace(/[\\/:*?"<>|#%]+/g, '_').replace(/\.{2,}/g, '.').trim() || `anhang-${i + 1}`;
+  return `${String(i + 1).padStart(2, '0')}_${s}`.slice(0, 120);
+}
+
+export async function anhaengeVorbereiten(args: {
+  onedrive: OnedriveVersandAnhang[];
+  eingebettet: EingebetteterAnhang[];
+  versandId: string;
+  /** Aufteilen anbieten (nicht bei Antworten). */
+  aufteilenErlaubt: boolean;
+}): Promise<VersandGruppe[]> {
+  const { versandEntscheidung, versandFragerAktiv, aufteilenNachGroesse, base64Bytes, EINGEBETTET_MAX, VERSAND_TEMP_ORDNER, ladeMailGrenzen, versandStatus, mbText } = await import('./mailVersand');
+  let eingebettet = [...args.eingebettet];
+  // Größen nur, wenn nachgefragt werden kann (Admin-Oberfläche) — die
+  // Fahrer-App sendet wie bisher ohne Rückfrage.
+  const groessen = versandFragerAktiv() ? await anhangGroessen(args.onedrive.filter((a) => !a.temp).map((a) => a.onedrive_path)) : {};
+  const odGroesse = (a: OnedriveVersandAnhang) => groessen[a.onedrive_path] ?? 0;
+  const summe = () => args.onedrive.reduce((s, a) => s + odGroesse(a), 0) + eingebettet.reduce((s, a) => s + base64Bytes(a.content_base64), 0);
+  const bild = (a: EingebetteterAnhang) => /^image\/(jpeg|png|webp|heic|heif)$/i.test(a.contentType);
+
+  const grenzen = await ladeMailGrenzen();
+  const teile = aufteilenNachGroesse(
+    [...args.onedrive.map(odGroesse), ...eingebettet.map((a) => base64Bytes(a.content_base64))].map((g) => ({ groesse: g })),
+    grenzen.warnMb * 1048576,
+  ).length;
+  const entscheidung = await versandEntscheidung({
+    gesamtBytes: summe(), teile: args.aufteilenErlaubt ? teile : null, verkleinerbar: eingebettet.some(bild),
+  });
+  if (entscheidung === 'abbrechen') throw new Error('Versand abgebrochen — es wurde nichts gesendet.');
+  if (entscheidung === 'verkleinern') {
+    // Gleiche Bildverarbeitung wie für Belege (Lesbarkeit bleibt erhalten).
+    const { compressImage } = await import('./photo');
+    eingebettet = await Promise.all(eingebettet.map(async (a) => {
+      if (!bild(a)) return a;
+      const klein = await compressImage(new File([base64ZuBlob(a.content_base64, a.contentType)], a.name, { type: a.contentType }));
+      return { name: klein.name, contentType: klein.type || a.contentType, content_base64: await bytesToBase64(new Uint8Array(await klein.arrayBuffer())) };
+    }));
+  }
+
+  // Eigene Dateien: klein → eingebettet, sonst Upload in Teilstücken nach _Versand.
+  const eingebettetSumme = eingebettet.reduce((s, a) => s + base64Bytes(a.content_base64), 0);
+  const hochladen = entscheidung === 'aufteilen' || eingebettetSumme > EINGEBETTET_MAX;
+  const onedrive = [...args.onedrive];
+  const tempGroesse = new Map<string, number>();
+  if (hochladen && eingebettet.length > 0) {
+    versandStatus(`Anhänge werden hochgeladen (${mbText(eingebettetSumme)}) …`);
+    try {
+      for (const [i, a] of eingebettet.entries()) {
+        const pfad = `${VERSAND_TEMP_ORDNER}/${args.versandId}/${sichererName(a.name, i)}`;
+        const blob = base64ZuBlob(a.content_base64, a.contentType);
+        await uploadToOneDrive(pfad, blob);
+        tempGroesse.set(pfad, blob.size);
+        onedrive.push({ name: a.name, contentType: a.contentType, onedrive_path: pfad, temp: true });
+      }
+    } finally {
+      versandStatus(null);
+    }
+    eingebettet = [];
+  }
+
+  if (entscheidung !== 'aufteilen') return [{ onedrive, eingebettet }];
+  const liste = onedrive.map((a) => ({ a, groesse: tempGroesse.get(a.onedrive_path) ?? odGroesse(a) }));
+  return aufteilenNachGroesse(liste, grenzen.warnMb * 1048576).map((g) => ({ onedrive: g.map((x) => x.a), eingebettet: [] }));
 }
 
 /**
@@ -579,20 +677,50 @@ export async function sendEmail(args: {
   /** Rechnung/Gutschrift: der Server protokolliert den Versand nach der
    *  Graph-Antwort im Versand-Verlauf (Migration 111). */
   versand_beleg?: { typ: 'rechnung' | 'gutschrift'; id: string };
+  /** Versand-ID gegen Doppelversand beim erneuten Versuch (Standard: neu je Aufruf). */
+  versand_id?: string;
 }): Promise<SendEmailResult> {
-  const resp = await fetchWithAuthRetry('/api/emails?action=eingang-send', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
-  });
-  if (!resp.ok) {
-    const txt = await resp.text();
-    throw new Error(`Email-Versand fehlgeschlagen (${resp.status}): ${txt.slice(0, 200)}`);
+  const { neueVersandId, teilBetreff, versandStatus } = await import('./mailVersand');
+  const versandId = args.versand_id ?? neueVersandId();
+  const gruppen = (args.attachments.length > 0 || (args.manualAttachments?.length ?? 0) > 0)
+    ? await anhaengeVorbereiten({ onedrive: args.attachments, eingebettet: args.manualAttachments ?? [], versandId, aufteilenErlaubt: true })
+    : [{ onedrive: args.attachments, eingebettet: [] as EingebetteterAnhang[] }];
+  const gesamt: SendEmailResult = { missing: [], attached: 0, versand_protokolliert: false, bereits_gesendet: false, mails: gruppen.length };
+  try {
+    for (const [i, g] of gruppen.entries()) {
+      const letzte = i === gruppen.length - 1;
+      if (gruppen.length > 1) versandStatus(`Mail ${i + 1} von ${gruppen.length} wird gesendet …`);
+      else if (g.onedrive.length > 0) versandStatus('Mail wird gesendet …');
+      const resp = await fetchWithAuthRetry('/api/emails?action=eingang-send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...args,
+          subject: teilBetreff(args.subject, i + 1, gruppen.length),
+          attachments: g.onedrive,
+          manualAttachments: g.eingebettet.length > 0 ? g.eingebettet : undefined,
+          versand_id: gruppen.length > 1 ? `${versandId}-t${i + 1}` : versandId,
+          // Versand-Verlauf erst mit der letzten Mail („alles ist raus").
+          versand_beleg: letzte ? args.versand_beleg : undefined,
+        }),
+        // Große Anhänge lädt der Server selbst — dauert länger als der Standard.
+        timeoutMs: 290_000,
+      });
+      if (!resp.ok) {
+        const txt = await resp.text();
+        let msg = txt.slice(0, 300);
+        try { msg = (JSON.parse(txt) as { error?: string }).error ?? msg; } catch { /* Text */ }
+        const teilInfo = gruppen.length > 1 ? ` (Mail ${i + 1} von ${gruppen.length}${i > 0 ? `; ${i} bereits gesendet` : ''})` : '';
+        throw new Error(`Email-Versand fehlgeschlagen${teilInfo}: ${msg}`);
+      }
+      const json = await resp.json().catch(() => ({})) as Partial<SendEmailResult>;
+      gesamt.missing.push(...(Array.isArray(json.missing) ? json.missing : []));
+      gesamt.attached += typeof json.attached === 'number' ? json.attached : 0;
+      if (letzte) gesamt.versand_protokolliert = json.versand_protokolliert === true;
+      if (json.bereits_gesendet) gesamt.bereits_gesendet = true;
+    }
+  } finally {
+    versandStatus(null);
   }
-  const json = await resp.json().catch(() => ({})) as Partial<SendEmailResult>;
-  return {
-    missing: Array.isArray(json.missing) ? json.missing : [],
-    attached: typeof json.attached === 'number' ? json.attached : 0,
-    versand_protokolliert: json.versand_protokolliert === true,
-  };
+  return gesamt;
 }

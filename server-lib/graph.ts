@@ -938,3 +938,188 @@ function bytesToBase64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
 }
+
+// ============================================================
+// Versand über Entwurf → Anhänge → Senden (große Anhänge)
+// ------------------------------------------------------------
+// sendMail/reply nehmen Anhänge nur eingebettet in EINEM Aufruf an —
+// Graph lehnt das ab ca. 3–4 MB ab. Deshalb:
+//   1. Entwurf anlegen (neu: POST /messages, Antwort: createReply →
+//      gleicher Thread), mit Versand-ID als Extended Property
+//   2. Anhang < 3 MB: direkt an den Entwurf; ≥ 3 MB: Upload-Session am
+//      Entwurf, Teilstücke ≤ 3,75 MiB (Vielfaches von 320 KiB)
+//   3. Entwurf senden → landet im Gesendet-Ordner
+// Fehler vor dem Senden: Entwurf wird gelöscht, nichts geht raus.
+// Gleiche Versand-ID erneut: liegt die Mail schon im Gesendet-Ordner,
+// wird nicht noch einmal gesendet.
+// Benötigt Mail.ReadWrite + Mail.Send (Anwendungsberechtigung) für das
+// Absende-Postfach. Ist das Anlegen eines Entwurfs nicht erlaubt (403/404)
+// und die Mail klein genug, wird wie bisher in einem Aufruf gesendet.
+// ============================================================
+
+/** Anhänge kleiner als das gehen direkt an den Entwurf (Graph-Grenze 3 MB). */
+export const ANHANG_DIREKT_MAX = 3 * 1024 * 1024;
+/** Teilstück für Upload-Sessions: Vielfaches von 320 KiB, unter 4 MB. */
+export const ANHANG_TEILSTUECK = 12 * 320 * 1024;
+/** Extended Property „Maja-Versand-ID" (eigene GUID, Namensraum der App). */
+export const VERSAND_PROPERTY = 'String {6b1e4a52-9c3d-4f7a-8e21-5d0c7a9b3f11} Name MajaVersandId';
+
+export interface VersandAnhang { name: string; contentType: string; bytes: Uint8Array }
+
+export class VersandFehler extends Error {
+  readonly schritt: 'entwurf' | 'anhang' | 'senden';
+  readonly status?: number;
+  constructor(message: string, schritt: 'entwurf' | 'anhang' | 'senden', status?: number) {
+    super(message);
+    this.schritt = schritt;
+    this.status = status;
+  }
+}
+
+function empfaengerAufbereiten(upn: string, to: string[], cc?: string[], bcc?: string[]) {
+  // Wie sendMail: Absender selbst in to/cc → in bcc (sonst landet die Mail
+  // bei manchen Outlook-Setups nur im Gesendet-Ordner).
+  const upnNorm = upn.trim().toLowerCase();
+  const toClean = to.filter((a) => a.trim().toLowerCase() !== upnNorm);
+  const ccClean = (cc ?? []).filter((a) => a.trim().toLowerCase() !== upnNorm);
+  const bccExtra = to.some((a) => a.trim().toLowerCase() === upnNorm) || (cc ?? []).some((a) => a.trim().toLowerCase() === upnNorm) ? [upn] : [];
+  const finalTo = toClean.length > 0 ? toClean : (bccExtra.length > 0 ? [upn] : to);
+  const r = (xs: string[]): MailRecipient[] => xs.map((a) => ({ emailAddress: { address: a } }));
+  return {
+    toRecipients: r(finalTo),
+    ccRecipients: ccClean.length > 0 ? r(ccClean) : undefined,
+    bccRecipients: [...(bcc ?? []), ...bccExtra].length > 0 ? r([...(bcc ?? []), ...bccExtra]) : undefined,
+  };
+}
+
+async function nachrichtenMitVersandId(mailbox: string, ordner: 'sentitems' | 'drafts', versandId: string): Promise<string[]> {
+  const filter = `singleValueExtendedProperties/Any(ep: ep/id eq '${VERSAND_PROPERTY}' and ep/value eq '${versandId.replace(/'/g, "''")}')`;
+  const url = `${GRAPH}/users/${encodeURIComponent(mailbox)}/mailFolders('${ordner}')/messages?$filter=${encodeURIComponent(filter)}&$select=id&$top=5`;
+  const resp = await graphFetch('GET', url);
+  if (!resp.ok) return [];
+  const j = (await resp.json()) as { value?: Array<{ id: string }> };
+  return (j.value ?? []).map((m) => m.id);
+}
+
+/** Wurde eine Mail mit dieser Versand-ID schon gesendet? */
+export async function versandBereitsGesendet(mailbox: string, versandId: string): Promise<boolean> {
+  return (await nachrichtenMitVersandId(mailbox, 'sentitems', versandId)).length > 0;
+}
+
+async function entwurfLoeschen(mailbox: string, id: string): Promise<void> {
+  try {
+    await graphFetch('DELETE', `${GRAPH}/users/${encodeURIComponent(mailbox)}/messages/${encodeURIComponent(id)}`);
+  } catch { /* Aufräumen ist best effort */ }
+}
+
+async function anhangHochladen(mailbox: string, draftId: string, a: VersandAnhang): Promise<void> {
+  const basis = `${GRAPH}/users/${encodeURIComponent(mailbox)}/messages/${encodeURIComponent(draftId)}/attachments`;
+  if (a.bytes.byteLength < ANHANG_DIREKT_MAX) {
+    const resp = await graphFetch('POST', basis, {
+      '@odata.type': '#microsoft.graph.fileAttachment', name: a.name, contentType: a.contentType, contentBytes: bytesToBase64(a.bytes),
+    });
+    if (!resp.ok) throw new VersandFehler(`Anhang „${a.name}": ${resp.status} ${(await resp.text()).slice(0, 200)}`, 'anhang', resp.status);
+    return;
+  }
+  const sess = await graphFetch('POST', `${basis}/createUploadSession`, {
+    AttachmentItem: { attachmentType: 'file', name: a.name, size: a.bytes.byteLength, contentType: a.contentType },
+  });
+  if (!sess.ok) throw new VersandFehler(`Upload-Session für „${a.name}": ${sess.status} ${(await sess.text()).slice(0, 200)}`, 'anhang', sess.status);
+  const { uploadUrl } = (await sess.json()) as { uploadUrl: string };
+  const total = a.bytes.byteLength;
+  for (let start = 0; start < total; start += ANHANG_TEILSTUECK) {
+    const ende = Math.min(start + ANHANG_TEILSTUECK, total);
+    // Signierte URL: KEIN Authorization-Header.
+    const resp = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': `bytes ${start}-${ende - 1}/${total}`, 'Content-Length': String(ende - start) },
+      body: a.bytes.subarray(start, ende) as BodyInit,
+    });
+    if (!resp.ok) {
+      throw new VersandFehler(`Upload von „${a.name}" abgebrochen bei ${Math.round(start / 1048576)} von ${Math.round(total / 1048576)} MB (${resp.status})`, 'anhang', resp.status);
+    }
+  }
+}
+
+/**
+ * Zentraler Versand (neu oder Antwort). Gibt `bereitsGesendet` zurück,
+ * wenn eine Mail mit derselben Versand-ID schon im Gesendet-Ordner liegt.
+ */
+export async function sendeMailUeberEntwurf(args: {
+  mailbox: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  bodyHtml?: string;
+  bodyText?: string;
+  /** Antwort auf diese Nachricht (gleicher Thread); Empfänger optional. */
+  antwortAuf?: string;
+  attachments: VersandAnhang[];
+  versandId?: string | null;
+}): Promise<{ bereitsGesendet: boolean; weg: 'entwurf' | 'direkt' }> {
+  const mb = args.mailbox;
+  const userUrl = `${GRAPH}/users/${encodeURIComponent(mb)}`;
+  if (args.versandId) {
+    if (await versandBereitsGesendet(mb, args.versandId)) return { bereitsGesendet: true, weg: 'entwurf' };
+    // Reste eines abgebrochenen Versuchs aufräumen.
+    for (const id of await nachrichtenMitVersandId(mb, 'drafts', args.versandId)) await entwurfLoeschen(mb, id);
+  }
+  const body = args.bodyHtml ? { contentType: 'HTML', content: args.bodyHtml } : { contentType: 'Text', content: args.bodyText ?? '' };
+  const props = args.versandId ? [{ id: VERSAND_PROPERTY, value: args.versandId }] : undefined;
+  const gesamt = args.attachments.reduce((s, a) => s + a.bytes.byteLength, 0);
+
+  // 1. Entwurf
+  let draftId: string;
+  if (args.antwortAuf) {
+    const msg: Record<string, unknown> = { body, singleValueExtendedProperties: props };
+    if (args.to.length > 0) msg.toRecipients = args.to.map((a) => ({ emailAddress: { address: a } }));
+    if (args.cc && args.cc.length > 0) msg.ccRecipients = args.cc.map((a) => ({ emailAddress: { address: a } }));
+    const resp = await graphFetch('POST', `${userUrl}/messages/${encodeURIComponent(args.antwortAuf)}/createReply`, { message: msg });
+    if (!resp.ok) {
+      if ((resp.status === 403 || resp.status === 404) && gesamt < ANHANG_DIREKT_MAX) {
+        await replyMail({ mailbox: mb, messageId: args.antwortAuf, bodyHtml: args.bodyHtml ?? '', to: args.to, cc: args.cc, attachments: args.attachments });
+        return { bereitsGesendet: false, weg: 'direkt' };
+      }
+      throw new VersandFehler(`Antwort-Entwurf: ${resp.status} ${(await resp.text()).slice(0, 200)}`, 'entwurf', resp.status);
+    }
+    draftId = ((await resp.json()) as { id: string }).id;
+  } else {
+    const resp = await graphFetch('POST', `${userUrl}/messages`, {
+      subject: args.subject ?? '', body, from: { emailAddress: { address: mb } },
+      ...empfaengerAufbereiten(mb, args.to, args.cc, args.bcc),
+      singleValueExtendedProperties: props,
+    });
+    if (!resp.ok) {
+      if ((resp.status === 403 || resp.status === 404) && gesamt < ANHANG_DIREKT_MAX) {
+        await sendMail({ to: args.to, cc: args.cc, bcc: args.bcc, subject: args.subject ?? '', bodyText: args.bodyText ?? '', bodyHtml: args.bodyHtml, from: mb, attachments: args.attachments });
+        return { bereitsGesendet: false, weg: 'direkt' };
+      }
+      throw new VersandFehler(`Entwurf: ${resp.status} ${(await resp.text()).slice(0, 200)}`, 'entwurf', resp.status);
+    }
+    draftId = ((await resp.json()) as { id: string }).id;
+  }
+
+  // 2. Anhänge — bei Fehler Entwurf weg, nichts gesendet
+  try {
+    for (const a of args.attachments) await anhangHochladen(mb, draftId, a);
+  } catch (e) {
+    await entwurfLoeschen(mb, draftId);
+    throw e;
+  }
+
+  // 3. Senden
+  const send = await graphFetch('POST', `${userUrl}/messages/${encodeURIComponent(draftId)}/send`);
+  if (!send.ok) {
+    const text = (await send.text()).slice(0, 300);
+    // Zu groß fürs Postfach (Exchange: ErrorMessageSizeExceeded) → verständlich melden.
+    if (/MessageSizeExceeded|ErrorMessageSizeExceeded|size/i.test(text)) {
+      await entwurfLoeschen(mb, draftId);
+      throw new VersandFehler(`Die Mail ist für das Postfach zu groß (${Math.round(gesamt / 1048576)} MB) — bitte auf mehrere Mails aufteilen.`, 'senden', send.status);
+    }
+    await entwurfLoeschen(mb, draftId);
+    throw new VersandFehler(`Senden: ${send.status} ${text}`, 'senden', send.status);
+  }
+  console.info(`[graph.sendeMailUeberEntwurf] from=${mb} to=${args.to.join(',')} anhaenge=${args.attachments.length} bytes=${gesamt}${args.antwortAuf ? ' (Antwort)' : ''}`);
+  return { bereitsGesendet: false, weg: 'entwurf' };
+}

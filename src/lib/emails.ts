@@ -244,8 +244,31 @@ export async function sendEmailFrom(args: {
   subject: string;
   bodyHtml: string;
   attachments?: OutboundAttachment[];
-}): Promise<void> {
-  await postAction('send', args, 60_000);
+  /** Anhänge, die schon in OneDrive liegen (nur der Pfad geht mit). */
+  attachments_onedrive?: Array<{ name: string; contentType: string; onedrive_path: string }>;
+}): Promise<{ mails: number }> {
+  // Großer Versand (lib/mailVersand): eigene Dateien ab ~2 MB per Upload,
+  // ab der Hinweis-Schwelle Rückfrage (trotzdem / verkleinern / aufteilen).
+  const { anhaengeVorbereiten } = await import('./onedrive');
+  const { neueVersandId, teilBetreff, versandStatus } = await import('./mailVersand');
+  const versandId = neueVersandId();
+  const gruppen = await anhaengeVorbereiten({
+    onedrive: args.attachments_onedrive ?? [], eingebettet: args.attachments ?? [], versandId, aufteilenErlaubt: true,
+  });
+  try {
+    for (const [i, g] of gruppen.entries()) {
+      versandStatus(gruppen.length > 1 ? `Mail ${i + 1} von ${gruppen.length} wird gesendet …` : null);
+      await postAction('send', {
+        ...args,
+        subject: teilBetreff(args.subject, i + 1, gruppen.length),
+        attachments: g.eingebettet, attachments_onedrive: g.onedrive,
+        versand_id: gruppen.length > 1 ? `${versandId}-t${i + 1}` : versandId,
+      }, 290_000);
+    }
+  } finally {
+    versandStatus(null);
+  }
+  return { mails: gruppen.length };
 }
 
 export async function replyToEmail(args: {
@@ -255,8 +278,16 @@ export async function replyToEmail(args: {
   to?: string[];
   cc?: string[];
   attachments?: OutboundAttachment[];
+  attachments_onedrive?: Array<{ name: string; contentType: string; onedrive_path: string }>;
 }): Promise<void> {
-  await postAction('reply', args, 60_000);
+  // Antwort bleibt EINE Mail im selben Thread (kein Aufteilen).
+  const { anhaengeVorbereiten } = await import('./onedrive');
+  const { neueVersandId } = await import('./mailVersand');
+  const versandId = neueVersandId();
+  const [g] = await anhaengeVorbereiten({
+    onedrive: args.attachments_onedrive ?? [], eingebettet: args.attachments ?? [], versandId, aufteilenErlaubt: false,
+  });
+  await postAction('reply', { ...args, attachments: g.eingebettet, attachments_onedrive: g.onedrive, versand_id: versandId }, 290_000);
 }
 
 /** Liest einen File-Blob in OutboundAttachment um. */

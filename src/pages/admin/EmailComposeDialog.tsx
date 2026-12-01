@@ -78,12 +78,10 @@ export function EmailComposeDialog({ mode, mailboxes, initial, onClose, onSent }
   async function handleFiles(files: FileList | File[]) {
     const list: OutboundAttachment[] = [];
     for (const f of Array.from(files)) {
-      // Hartes Limit: 4 MB Body-Limit der Vercel-Function ist
-      // base64-inflated ~3 MB binär — siehe onedrive.ts. Wir nehmen
-      // pro Datei höchstens 3 MB, der Admin bekommt sonst klar
-      // markierten Fehler.
-      if (f.size > 3 * 1024 * 1024) {
-        setError(`"${f.name}" ist zu groß (max 3 MB pro Anhang).`);
+      // Große Dateien lädt der Versand in Teilstücken hoch (lib/mailVersand);
+      // Grenze ist das Postfach — Rückfrage beim Senden.
+      if (f.size > 150 * 1024 * 1024) {
+        setError(`"${f.name}" ist zu groß (max. 150 MB pro Anhang).`);
         continue;
       }
       try {

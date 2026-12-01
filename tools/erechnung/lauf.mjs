@@ -54,6 +54,10 @@ await import(await buendeln('unit.test.ts', 'unit.test.mjs'));
 // ---------------------------------------------------------------- 1b. Server-Tests (Archiv)
 console.log('\n1b) Server-Tests Archiv (OneDrive/Supabase simuliert)');
 await import(await buendeln('archiv.test.ts', 'archiv.test.mjs'));
+
+// ---------------------------------------------------------------- 1c. Server-Tests (Mailversand)
+console.log('\n1c) Server-Tests Mailversand große Anhänge (Graph/OneDrive simuliert)');
+await import(await buendeln('mailversand.test.ts', 'mailversand.test.mjs'));
 const unitOk = !process.exitCode;
 if (nurUnit) process.exit(process.exitCode ?? 0);
 

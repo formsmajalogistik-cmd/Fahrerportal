@@ -69,8 +69,8 @@ const FILE_ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,application/pdf,image/jpeg
 // serverseitig per onedrive_path geladen und zählen NICHT zum Body. Daher
 // für die manuellen Dateien ein konservatives, zuverlässig sendbares
 // Budget (statt der nicht transportierbaren 10–15 MB).
-const MAX_FILE_BYTES = 3 * 1024 * 1024;   // 3 MB pro Datei
-const MAX_TOTAL_BYTES = 3 * 1024 * 1024;  // 3 MB gesamt (manuell)
+const MAX_FILE_BYTES = 150 * 1024 * 1024;  // Graph-Upload-Session (große Mails, lib/mailVersand)
+const MAX_TOTAL_BYTES = 150 * 1024 * 1024; // tatsächliche Grenze: Postfach (Rückfrage beim Senden)
 
 interface ManualFile { id: string; file: File }
 
