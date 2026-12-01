@@ -22,7 +22,7 @@ q "insert into rechnungen (id, auftraggeber_id, datum, leistungszeitraum_von, le
 hat "xml_pfad leer bei EN 16931 unzulässig" "$(srv "insert into erechnung_dokumente (rechnung_id, format, typ_code, belegnummer, pdf_pfad, bucket_pfad, sha256_xml, sha256_pdf, xml_bytes, pdf_bytes) values ('$RZ','en16931_cii','380','Re-z','z.pdf','z',repeat('a',64),repeat('b',64),1,1)")" "erechnung_dokumente_xml_pfad_check"
 srv "insert into erechnung_dokumente (rechnung_id, format, typ_code, belegnummer, pdf_pfad, bucket_pfad, sha256_xml, sha256_pdf, xml_bytes, pdf_bytes, protokoll) values ('$RZ','zugferd','380','Re-z','z.pdf','2026/z.pdf',repeat('a',64),repeat('b',64),1,1,'identische Datei übernommen')" >/dev/null
 pr "ZUGFeRD-Eintrag ohne XML-Pfad, mit Protokoll-Vermerk" "$(q "select format||'|'||coalesce(xml_pfad,'NULL')||'|'||protokoll from erechnung_dokumente where rechnung_id='$RZ'")" "zugferd|NULL|identische Datei übernommen"
-hat "ZUGFeRD-Rechnung ist gesperrt wie jede E-Rechnung" "$(als $A "update rechnungen set datum='2026-12-01' where id='$RZ'")" "ERECHNUNG_GESPERRT"
+hat "ZUGFeRD-Rechnung ist gesperrt wie jede E-Rechnung" "$(als $A "update rechnungen set datum = datum + 1 where id='$RZ'")" "ERECHNUNG_GESPERRT"
 
 # ---- Export-Protokoll
 DOK=$(q "select id from erechnung_dokumente where rechnung_id='$R0'")

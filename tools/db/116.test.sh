@@ -85,7 +85,7 @@ als $A "insert into rechnungen (id, auftraggeber_id, datum, leistungszeitraum_vo
 als $A "insert into rechnungspositionen (rechnung_id, position_nr, bezeichnung, einzelpreis, gesamtpreis) values ('$R5', 1, 'x', 50, 50)" >/dev/null
 als $A "select rechnung_stornieren('$R5')" >/dev/null
 hat "PDF-Rechnung storniert: nicht löschbar" "$(als $A "delete from rechnungen where id='$R5'")" "STORNO_BEZUG"
-hat "PDF-Rechnung storniert: nicht mehr änderbar" "$(als $A "update rechnungen set datum='2026-12-01' where id='$R5'")" "STORNIERT"
+hat "PDF-Rechnung storniert: nicht mehr änderbar" "$(als $A "update rechnungen set datum = datum + 1 where id='$R5'")" "STORNIERT"
 hat "PDF-Rechnung storniert: Positionen gesperrt" "$(als $A "update rechnungspositionen set gesamtpreis=1 where rechnung_id='$R5'")" "STORNIERT"
 als $A "update rechnungen set notizen='intern' where id='$R5'" >/dev/null
 pr "PDF-Rechnung storniert: interne Notiz bleibt möglich" "$(q "select notizen from rechnungen where id='$R5'")" "intern"
@@ -97,7 +97,7 @@ pr "Teilgutschrift-Entwurf: kein Snapshot" "$(q "select coalesce(absender_snapsh
 als $A "update gutschriften set status='final' where id='$G2'" >/dev/null
 pr "Gutschrift final: Snapshot gesetzt" "$(q "select absender_snapshot->>'ort' from gutschriften where id='$G2'")" "Neuort"
 srv "insert into erechnung_dokumente (gutschrift_id, format, typ_code, belegnummer, xml_pfad, pdf_pfad, bucket_pfad, sha256_xml, sha256_pdf, xml_bytes, pdf_bytes) values ('$GS','xrechnung_cii','381','GS-1','g.xml','g.pdf','g',repeat('a',64),repeat('b',64),1,1)" >/dev/null
-hat "Gutschrift mit E-Rechnung: nicht änderbar" "$(als $A "update gutschriften set datum='2026-12-01' where id='$GS'")" "ERECHNUNG_GESPERRT"
+hat "Gutschrift mit E-Rechnung: nicht änderbar" "$(als $A "update gutschriften set datum = datum + 1 where id='$GS'")" "ERECHNUNG_GESPERRT"
 hat "Gutschrift mit E-Rechnung: nicht löschbar" "$(als $A "delete from gutschriften where id='$GS'")" "ERECHNUNG_GESPERRT"
 hat "Gutschrift mit E-Rechnung: Positionen gesperrt" "$(als $A "delete from gutschriftspositionen where gutschrift_id='$GS'")" "ERECHNUNG_GESPERRT"
 als $A "update gutschriften set interne_notizen='ok', email_versendet_am=now() where id='$GS'" >/dev/null
