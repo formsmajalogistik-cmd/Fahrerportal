@@ -92,6 +92,9 @@ export type Database = {
           erechnung_email: string | null;
           kaeufer_referenz: string | null;
           hauptsitz_bezeichnung: string | null;
+          // Migration 123 (optional, bis die Migration eingespielt ist)
+          anlagen_mit_rechnung?: boolean;
+          anlagen_umfang?: Json;
         };
         Insert: {
           id?: string;
@@ -116,6 +119,8 @@ export type Database = {
           erechnung_email?: string | null;
           kaeufer_referenz?: string | null;
           hauptsitz_bezeichnung?: string | null;
+          anlagen_mit_rechnung?: boolean;
+          anlagen_umfang?: Json;
         };
         Update: {
           id?: string;
@@ -140,6 +145,8 @@ export type Database = {
           erechnung_email?: string | null;
           kaeufer_referenz?: string | null;
           hauptsitz_bezeichnung?: string | null;
+          anlagen_mit_rechnung?: boolean;
+          anlagen_umfang?: Json;
         };
         Relationships: [];
       };
@@ -850,6 +857,8 @@ export type Database = {
           key: string;
           value: Json;
           updated_at: string;
+          /** Migration 123 — setzt ein Trigger. */
+          geaendert_von?: string | null;
         };
         Insert: {
           key: string;
@@ -921,6 +930,25 @@ export type Database = {
           tour_id: string; an: string[]; cc?: string[]; betreff: string; pdf_pfad?: string | null; anzahl_belege?: number; quellen?: string[]; kennzeichen?: string[];
         };
         Update: never;
+        Relationships: [];
+      };
+      // Migration 123 — nur Admin (RLS), unveränderlich.
+      rechnung_anlagen: {
+        Row: {
+          id: string; rechnung_id: string; version: number; pdf_pfad: string; pdf_sha256: string; groesse_bytes: number;
+          dokumente: number; seiten: number; quellen: Json; ausgelassen: Json; erzeugt_am: string; erzeugt_von: string | null;
+        };
+        Insert: {
+          rechnung_id: string; version: number; pdf_pfad: string; pdf_sha256: string; groesse_bytes: number;
+          dokumente?: number; seiten?: number; quellen?: Json; ausgelassen?: Json;
+        };
+        Update: never;
+        Relationships: [];
+      };
+      rechnung_anlagen_wahl: {
+        Row: { rechnung_id: string; senden: boolean; geaendert_am: string; geaendert_von: string | null };
+        Insert: { rechnung_id: string; senden: boolean };
+        Update: { senden?: boolean };
         Relationships: [];
       };
       // Migration 120 — nur Admin (RLS).
@@ -1127,6 +1155,9 @@ export type Database = {
           archiviert: boolean;
           archiviert_am: string | null;
           pdfs_zusammenfuehren: boolean;
+          /** Migration 123 — setzt ein Trigger, wenn sich email_config ändert. */
+          email_config_geaendert_am?: string | null;
+          email_config_geaendert_von?: string | null;
         };
         Insert: {
           id?: string;

@@ -43,7 +43,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     }
     if (m === 'GET') {
       if (u.pathname.endsWith(':/content')) return drive.has(pfad) ? new Response(drive.get(pfad)! as BodyInit, { status: 200 }) : json({}, 404);
-      return drive.has(pfad) ? json({ id: pfad, name: pfad.split('/').pop(), '@microsoft.graph.downloadUrl': `https://direkt.example/${encodeURIComponent(pfad)}?tempauth=x` }) : json({}, 404);
+      return drive.has(pfad) ? json({ id: pfad, name: pfad.split('/').pop(), size: drive.get(pfad)!.length, '@microsoft.graph.downloadUrl': `https://direkt.example/${encodeURIComponent(pfad)}?tempauth=x` }) : json({}, 404);
     }
     if (m === 'DELETE') { geloescht.push(pfad); drive.delete(pfad); return new Response(null, { status: 204 }); }
     if (m === 'PATCH') {
@@ -249,6 +249,22 @@ await pr('Export: Direkt-Links nur für Admin und nur für Archiv-Pfade', async 
   assert.equal((await rufe('archiv-urls', { paths: [`${A}Re_26_77.xml`] })).status, 403);
   rolle.wert = 'admin';
   assert.deepEqual(geloescht, [], 'der Export löscht nichts');
+});
+await pr('Anlagen-PDF: Direkt-Links + Größe für Quelldateien (nur Admin, nur Maja-Logistik/, nur lesen)', async () => {
+  const q = 'Maja-Logistik/Formulare/2026-11/2026-11-03_HB-AB1_Protokoll/Protokoll.pdf';
+  await rufe('upload', { path: q, contentType: 'application/pdf', content_base64: b64('PROTOKOLL') });
+  const r = await rufe('direkt-urls', { paths: [q, 'Maja-Logistik/Tour-Dokumente/x/fehlt.pdf'] });
+  assert.equal(r.status, 200, JSON.stringify(r.out));
+  const d = r.out.dateien as Record<string, { url: string; size: number } | null>;
+  assert.ok(d[q]!.url.startsWith('https://direkt.example/'));
+  assert.equal(d[q]!.size, 9);
+  assert.equal(d['Maja-Logistik/Tour-Dokumente/x/fehlt.pdf'], null, 'fehlende Datei → null (Prüfdialog: „nicht gefunden")');
+  assert.equal((await rufe('direkt-urls', { paths: ['Anderes/x.pdf'] })).status, 400);
+  assert.equal((await rufe('direkt-urls', { paths: ['Maja-Logistik/../x.pdf'] })).status, 400);
+  rolle.wert = 'fahrer';
+  assert.equal((await rufe('direkt-urls', { paths: [q] })).status, 403);
+  rolle.wert = 'admin';
+  assert.deepEqual(geloescht, [], 'nichts gelöscht');
 });
 console.log(`Server-Tests (Archiv): ${ok}/${ok + f} bestanden`);
 if (f) process.exitCode = 1;

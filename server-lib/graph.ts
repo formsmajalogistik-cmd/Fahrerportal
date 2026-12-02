@@ -270,6 +270,17 @@ export async function getItemMeta(path: string): Promise<DriveItem | null> {
  * „@microsoft.graph.downloadUrl", gültig ca. 1 Stunde, CORS-fähig). Der
  * Browser lädt damit direkt von OneDrive — nicht durch die Function.
  */
+/** Direkt-Link + Größe (null = Datei nicht vorhanden). */
+export async function getDownloadInfo(path: string): Promise<{ url: string; size: number } | null> {
+  const url = `${userRoot()}/root:/${encodePath(path)}`;
+  const resp = await graphFetch('GET', url);
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error(`Download-URL ${path}: ${resp.status}`);
+  const j = (await resp.json()) as Record<string, unknown>;
+  const u = j['@microsoft.graph.downloadUrl'];
+  return typeof u === 'string' ? { url: u, size: typeof j.size === 'number' ? j.size : 0 } : null;
+}
+
 export async function getDownloadUrl(path: string): Promise<string | null> {
   const url = `${userRoot()}/root:/${encodePath(path)}`;
   const resp = await graphFetch('GET', url);

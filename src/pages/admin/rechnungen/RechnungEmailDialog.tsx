@@ -13,6 +13,8 @@ import type { EmailFavorit } from '../../../types/db';
 import { MAIL_HINWEIS_ERECHNUNG, MAIL_HINWEIS_ZUGFERD } from '../../../lib/erechnung/texte';
 import { ladeFirmendaten } from '../../../lib/firmendaten';
 import { sicheresPfadSegment } from '../../../lib/onedrivePaths';
+import { DEFAULT_RECHNUNG_EMAIL, RECHNUNG_EMAIL_KEY, parseRechnungEmail, rechnungMailText } from '../../../lib/rechnungEmail';
+import { mbText } from '../../../lib/anlagenPdf';
 
 /** Archivierte E-Rechnung, die statt der normalen PDF versendet wird. */
 export interface ERechnungVersand {
@@ -40,6 +42,8 @@ interface Props {
   };
   /** Gesetzt = E-Rechnung: XML (maßgeblich) + PDF-Lesekopie als Anhänge. */
   erechnung?: ERechnungVersand | null;
+  /** Anlagen-PDF (Migration 123): wird als eigene Datei angehängt (abwählbar). */
+  anlagen?: { pfad: string; version: number; dokumente: number; bytes: number } | null;
   onClose: () => void;
   onSent: (args: { newStatus?: 'offen' }) => void;
 }
@@ -63,7 +67,7 @@ const splitList = (s: string) => s.split(/[,;]+/).map((x) => x.trim()).filter(Bo
  * sind Rechnungs-PDF + (falls zugeordnet) Belege-PDF, beide einzeln
  * abwählbar. Body wird mit der Admin-Signatur (Aufgabe 1) gesendet.
  */
-export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSent }: Props) {
+export function RechnungEmailDialog({ rechnung, erechnung = null, anlagen = null, onClose, onSent }: Props) {
   const { profile } = useAuth();
   const sig = useMemo(() => signatureFromProfile(profile), [profile]);
 
@@ -77,8 +81,43 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
   });
   const [cc, setCc] = useState<string[]>([]);
   const [ccOpen, setCcOpen] = useState(false);
-  const [subject, setSubject] = useState(`Rechnung ${rechnung.rechnungsnummer} — Maja-Logistik`);
-  const [body, setBody] = useState(() => defaultBody(rechnung) + (erechnung ? `\n\n${erechnung.xmlPfad ? MAIL_HINWEIS_ERECHNUNG : MAIL_HINWEIS_ZUGFERD}` : ''));
+  // Betreff/Text aus der Vorlage (Einstellungen → E-Mail-Vorlagen); der
+  // Standard ist wortgleich mit dem bisherigen festen Text.
+  const erechnungHinweis = erechnung ? (erechnung.xmlPfad ? MAIL_HINWEIS_ERECHNUNG : MAIL_HINWEIS_ZUGFERD) : null;
+  const [vorlage, setVorlage] = useState(DEFAULT_RECHNUNG_EMAIL);
+  const [mailDaten, setMailDaten] = useState<{ auftraggeber: string | null; niederlassung: string | null }>({ auftraggeber: null, niederlassung: null });
+  const [attachAnlagen, setAttachAnlagen] = useState<boolean>(!!anlagen);
+  const erzeugt = useMemo(() => rechnungMailText(vorlage, { ...rechnung, ...mailDaten }, { anlagen: attachAnlagen, erechnungHinweis }),
+    [vorlage, rechnung, mailDaten, attachAnlagen, erechnungHinweis]);
+  const [subject, setSubject] = useState(erzeugt.subject);
+  const [body, setBody] = useState(erzeugt.body);
+  /** Was zuletzt automatisch eingesetzt wurde — selbst Geändertes wird nicht überschrieben. */
+  const zuletzt = useRef(erzeugt);
+  useEffect(() => {
+    if (subject === zuletzt.current.subject) setSubject(erzeugt.subject);
+    if (body === zuletzt.current.body) setBody(erzeugt.body);
+    else if (attachAnlagen !== zuletzt.current.body.includes(vorlage.anlagen_satz)) {
+      // Text wurde bearbeitet: nur den Anlagen-Satz hinzufügen/entfernen.
+      setBody((b) => (attachAnlagen ? `${b}\n\n${vorlage.anlagen_satz}` : b.replace(`\n\n${vorlage.anlagen_satz}`, '')));
+    }
+    zuletzt.current = erzeugt;
+  // nur auf neue automatische Texte reagieren
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [erzeugt]);
+  useEffect(() => {
+    let ab = false;
+    void (async () => {
+      const [v, ag, nl] = await Promise.all([
+        supabase.from('app_settings').select('value').eq('key', RECHNUNG_EMAIL_KEY).maybeSingle(),
+        rechnung.auftraggeber_id ? supabase.from('auftraggeber').select('name').eq('id', rechnung.auftraggeber_id).maybeSingle() : Promise.resolve({ data: null }),
+        rechnung.niederlassung_id ? supabase.from('auftraggeber_niederlassungen').select('bezeichnung').eq('id', rechnung.niederlassung_id).maybeSingle() : Promise.resolve({ data: null }),
+      ]);
+      if (ab) return;
+      if (!v.error && v.data) setVorlage(parseRechnungEmail((v.data as { value?: unknown }).value));
+      setMailDaten({ auftraggeber: (ag.data as { name?: string } | null)?.name ?? null, niederlassung: (nl.data as { bezeichnung?: string } | null)?.bezeichnung ?? null });
+    })();
+    return () => { ab = true; };
+  }, [rechnung.auftraggeber_id, rechnung.niederlassung_id]);
   /** Probeversand an die eigene Kontakt-E-Mail (Firmendaten) — ohne Versandstatus. */
   const [probeAn, setProbeAn] = useState<string | null>(null);
   const [probeMeldung, setProbeMeldung] = useState<string | null>(null);
@@ -100,10 +139,10 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
     void loadMailboxes().then((mbs) => {
       const usable = mbs.filter((m) => m.address.trim() !== '');
       setMailboxes(usable);
-      const def = usable.find((m) => m.key === 'mail_inbox_1') ?? usable[0];
+      const def = usable.find((m) => m.key === vorlage.from) ?? usable.find((m) => m.key === 'mail_inbox_1') ?? usable[0];
       if (def) setFrom(def.address);
     });
-  }, []);
+  }, [vorlage.from]);
 
   const loadOptions = useCallback(async () => {
     setOptionsLoading(true);
@@ -205,7 +244,10 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
         subject, body, bodyHtml,
         from: from || undefined,
         attachments,
-        versand_beleg: { typ: 'rechnung', id: rechnung.id },
+        versand_beleg: {
+          typ: 'rechnung', id: rechnung.id,
+          ...(anlagen && attachAnlagen ? { notiz: `mit Anlagen-PDF ${anlagenName()} (Fassung ${anlagen.version}, ${anlagen.dokumente} Dokumente, ${mbText(anlagen.bytes)})` } : {}),
+        },
       });
       if (result.missing.length > 0) {
         setError(
@@ -250,6 +292,11 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
     }
   }
 
+  function anlagenName(): string {
+    // Ohne „_vN": der Empfänger sieht immer Anlagen_<Rechnung>.pdf
+    return (anlagen?.pfad.split('/').pop() ?? 'Anlagen.pdf').replace(/_v\d+\.pdf$/i, '.pdf');
+  }
+
   function anhaenge(): Array<{ name: string; contentType: string; onedrive_path: string }> {
       const attachments: Array<{ name: string; contentType: string; onedrive_path: string }> = [];
       if (erechnung) {
@@ -262,6 +309,9 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
           contentType: 'application/pdf',
           onedrive_path: rechnung.pdf_url,
         });
+      }
+      if (anlagen && attachAnlagen) {
+        attachments.push({ name: anlagenName(), contentType: 'application/pdf', onedrive_path: anlagen.pfad });
       }
       if (attachBelege && rechnung.belege_pdf_url) {
         attachments.push({
@@ -384,6 +434,14 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
                   <span className="text-[11px] text-maja-muted">(keine zugeordnet)</span>
                 )}
               </label>
+              {anlagen && (
+                <label className="flex items-center gap-2 text-sm" data-testid="anhang-anlagen">
+                  <input type="checkbox" className="h-4 w-4 rounded border-maja-navy/30 text-maja-navy"
+                         checked={attachAnlagen} onChange={(e) => setAttachAnlagen(e.target.checked)} />
+                  <span className="font-medium text-maja-ink">Anlagen-PDF</span>
+                  <span className="text-[11px] text-maja-muted">({anlagen.dokumente} Dokumente, {mbText(anlagen.bytes)}{anlagen.bytes > 3 * 1_048_576 ? ' — wird über den Weg für große Anhänge gesendet' : ''})</span>
+                </label>
+              )}
             </div>
           </div>
           {rechnung.status === 'entwurf' && !erechnung && (
@@ -423,14 +481,6 @@ export function RechnungEmailDialog({ rechnung, erechnung = null, onClose, onSen
   );
 }
 
-function defaultBody(rechnung: { rechnungsnummer: string; datum: string; brutto_summe: number }): string {
-  const brutto = formatEuro(Number(rechnung.brutto_summe));
-  return (
-    `Sehr geehrte Damen und Herren,\n\n`
-    + `anbei erhalten Sie die Rechnung ${rechnung.rechnungsnummer} vom ${formatDate(rechnung.datum)}.\n\n`
-    + `Rechnungsbetrag: ${brutto} (brutto)`
-  );
-}
 
 // ---- Chip-Input mit Favoriten-Dropdown (vereinfachte Variante) ---------
 

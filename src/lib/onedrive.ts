@@ -266,6 +266,23 @@ export async function holeArchivUrls(paths: string[]): Promise<Record<string, st
   return j.urls;
 }
 
+/** Direkt-Link + Größe je Datei unter Maja-Logistik/ (nur Admin; null = nicht gefunden). */
+export async function holeDirektUrls(paths: string[]): Promise<Record<string, { url: string; size: number } | null>> {
+  const out: Record<string, { url: string; size: number } | null> = {};
+  for (let i = 0; i < paths.length; i += 60) {
+    const resp = await fetchWithAuthRetry('/api/onedrive?action=direkt-urls', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: paths.slice(i, i + 60) }),
+      timeoutMs: 60_000,
+    });
+    const j = await resp.json().catch(() => ({})) as { dateien?: Record<string, { url: string; size: number } | null>; error?: string };
+    if (!resp.ok || !j.dateien) throw new Error(j.error ?? `Dateien nicht abrufbar (${resp.status})`);
+    Object.assign(out, j.dateien);
+  }
+  return out;
+}
+
 export async function listeOneDriveOrdner(folder: string): Promise<Array<{ name: string; isFolder: boolean; size?: number }>> {
   const qs = new URLSearchParams({ action: 'files', folder });
   const resp = await fetchWithAuthRetry(`/api/onedrive?${qs.toString()}`, { timeoutMs: 30_000 });
@@ -676,7 +693,7 @@ export async function sendEmail(args: {
   formular_id?: string;
   /** Rechnung/Gutschrift: der Server protokolliert den Versand nach der
    *  Graph-Antwort im Versand-Verlauf (Migration 111). */
-  versand_beleg?: { typ: 'rechnung' | 'gutschrift'; id: string };
+  versand_beleg?: { typ: 'rechnung' | 'gutschrift'; id: string; notiz?: string };
   /** Versand-ID gegen Doppelversand beim erneuten Versuch (Standard: neu je Aufruf). */
   versand_id?: string;
 }): Promise<SendEmailResult> {

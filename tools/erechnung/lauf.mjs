@@ -62,6 +62,10 @@ await import(await buendeln('mailversand.test.ts', 'mailversand.test.mjs'));
 // ---------------------------------------------------------------- 1d. Belege-PDF
 console.log('\n1d) Belege-PDF (Einzelseiten für Mails, Raster unverändert)');
 await import(await buendeln('belege.test.ts', 'belege.test.mjs'));
+
+// ---------------------------------------------------------------- 1e. E-Mail-Vorlagen + Anlagen-PDF
+console.log('\n1e) E-Mail-Vorlagen + Anlagen-PDF zur Rechnung');
+await import(await buendeln('vorlagen-anlagen.test.ts', 'vorlagen-anlagen.test.mjs'));
 const unitOk = !process.exitCode;
 if (nurUnit) process.exit(process.exitCode ?? 0);
 

@@ -181,6 +181,31 @@ await test('Erneuter Versuch sendet genau einmal; dritter Versuch erkennt „ber
   assert.equal(log.rpc.filter((x) => x.includes('"p_art":"app"')).length, rpcVorher + 1, 'Versandstatus genau einmal');
 });
 
+await test('Rechnung mit Anlagen-PDF (8 MB): Teilstück-Upload, Versandstatus wie bisher, Verlauf vermerkt die Anlagen', async () => {
+  const re = datei('Maja-Logistik/Rechnungen/2026/Re-2026_9.pdf', 200 * 1024);
+  const an = datei('Maja-Logistik/Rechnungen/2026/Anlagen_Re-2026_9.pdf', 8 * MB);
+  const vorher = log.rpc.length;
+  const r = await call('eingang-send', {
+    to: ['k@kunde.de'], subject: 'Rechnung Re-2026/9 — Maja-Logistik', body: 'x', from: MAILBOX, attachments: [re, an], versand_id: 'anlagen-1',
+    versand_beleg: { typ: 'rechnung', id: '00000000-0000-0000-0000-000000000009', notiz: 'mit Anlagen-PDF Anlagen_Re-2026_9.pdf (Fassung 1, 5 Dokumente, 8,0 MB)' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const e = letzterEntwurf();
+  assert.deepEqual(e.anhaenge.map((x) => [x.name, x.weg]), [['Re-2026_9.pdf', 'direkt'], ['Anlagen_Re-2026_9.pdf', 'session']]);
+  const neu = log.rpc.slice(vorher);
+  assert.equal(neu.length, 1);
+  assert.ok(neu[0].includes('"p_art":"app"') && neu[0].includes('"p_notiz":"mit Anlagen-PDF Anlagen_Re-2026_9.pdf'), neu[0]);
+});
+
+await test('Ohne Notiz bleibt der Verlauf wie bisher (p_notiz null); zu lange Notiz wird gekürzt', async () => {
+  const vorher = log.rpc.length;
+  await call('eingang-send', { to: ['k@kunde.de'], subject: 'R', body: 'x', from: MAILBOX, attachments: [datei('Maja-Logistik/Rechnungen/2026/R1.pdf', 1000)], versand_id: 'ohne-notiz', versand_beleg: { typ: 'rechnung', id: '00000000-0000-0000-0000-000000000010' } });
+  await call('eingang-send', { to: ['k@kunde.de'], subject: 'R', body: 'x', from: MAILBOX, attachments: [datei('Maja-Logistik/Rechnungen/2026/R2.pdf', 1000)], versand_id: 'lange-notiz', versand_beleg: { typ: 'rechnung', id: '00000000-0000-0000-0000-000000000011', notiz: 'x'.repeat(1000) } });
+  const [a, b] = log.rpc.slice(vorher).map((x) => JSON.parse(x) as { p_notiz: string | null });
+  assert.equal(a.p_notiz, null);
+  assert.equal(b.p_notiz?.length, 300);
+});
+
 await test('E-Mail-Modul „Neu": eigene Datei (temp, 9 MB) per OneDrive-Verweis → gesendet, Temp-Datei gelöscht', async () => {
   const a = { ...datei('Maja-Logistik/_Versand/v1/01_foto.jpg', 9 * MB), temp: true };
   const r = await call('send', { mailbox: MAILBOX, to: ['k@kunde.de'], subject: 'Fotos', bodyHtml: '<p>x</p>', attachments_onedrive: [a], versand_id: 'modul-neu-1' });

@@ -158,7 +158,7 @@ const ROUTEN = {
     '/rechnungen/neu', '/gutschriften', '/gutschriften/neu', '/briefe', '/briefe/neu', '/tankkarten', '/templates',
     '/einstellungen/auftraggeber', '/einstellungen/preislisten', '/einstellungen/fahrer', '/einstellungen/postfaecher',
     '/einstellungen/vorschlaege', '/einstellungen/gutschriften', '/einstellungen/manuelle-empfaenger', '/einstellungen/brief-vorlagen',
-    '/einstellungen/auftrags-email', '/einstellungen/firmendaten', '/einstellungen/erechnung-export', '/einstellungen/erechnung-test',
+    '/einstellungen/auftrags-email', '/einstellungen/email-vorlagen', '/einstellungen/email-vorlagen/rechnung', '/einstellungen/firmendaten', '/einstellungen/erechnung-export', '/einstellungen/erechnung-test',
     '/einstellungen/diagnose', '/profil', '/recovery', '/fuehrerschein', '/meine-unterkonten'],
   fahrer: ['/touren', '/meine-formulare', '/briefe', '/greimel-zugaenge', '/eingaenge', '/profil', '/meine-unterkonten'],
   auftraggeber: ['/touren', '/formulare', '/profil'],

@@ -20,6 +20,9 @@ import { SummenBlock } from './SummenBlock';
 import { PositionsTable } from './PositionsTable';
 import { AddTourPositionDialog } from './AddTourPositionDialog';
 import { RechnungEmailDialog } from './RechnungEmailDialog';
+import { AnlagenAbschnitt, AnlagenErzeugenDialog } from './AnlagenAbschnitt';
+import { useRechnungAnlagen } from './useRechnungAnlagen';
+import type { AnlagenVersion } from '../../../lib/rechnungAnlagen';
 import { auftraggeberAnzeige, standortTeil } from '../../../lib/niederlassungen';
 import { useStandorte } from '../../../lib/useStandorte';
 import { generateRechnungPdf, rechnungPdfFilename } from './rechnungPdf';
@@ -178,6 +181,11 @@ export function RechnungDetailPage() {
 
   // E-Mail-Versand (Aufgabe 3)
   const [emailOpen, setEmailOpen] = useState(false);
+  const anlagen = useRechnungAnlagen(rechnung ? { id: rechnung.id, auftraggeber_id: rechnung.auftraggeber_id } : null);
+  /** Gerade erzeugte Fassung — gilt sofort, auch bevor der Status neu geladen ist. */
+  const [frischeAnlagen, setFrischeAnlagen] = useState<AnlagenVersion | null>(null);
+  /** Anlagen-PDF erzeugen (mit Prüfung) — beim Erstellen, spätestens beim Versand, oder von Hand. */
+  const [anlagenDialog, setAnlagenDialog] = useState<null | { anlass: 'erstellen' | 'versenden' | 'manuell'; vorher?: () => Promise<boolean>; weiter: () => void }>(null);
 
   // Gutschriften mit Bezug auf diese Rechnung (Migration 078) + die
   // konfigurierte Dokumentbezeichnung für Button und Hinweis.
@@ -306,8 +314,8 @@ export function RechnungDetailPage() {
   }
 
   /** „Rechnung erstellen": bei E-Rechnungs-Empfängern mit Erzeugung + Archiv. */
-  async function erstellen() {
-    if (!rechnung) return;
+  async function erstellen(): Promise<boolean> {
+    if (!rechnung) return false;
     setStatusBusy(true);
     setError(null);
     const res = await rechnungErstellen(rechnung.id);
@@ -316,7 +324,7 @@ export function RechnungDetailPage() {
       setVorpruefung(res.vorpruefung);
       setError(res.vorpruefung.abbruch
         ?? 'E-Rechnung: Pflichtangaben fehlen (siehe Abschnitt „E-Rechnung"). Die Rechnung bleibt Entwurf.');
-      return;
+      return false;
     }
     if (res.art === 'erechnung') {
       setHinweis(`E-Rechnung erzeugt und archiviert: ${res.dokument.xml_pfad ?? res.dokument.pdf_pfad} (SHA-256 ${(res.dokument.xml_pfad ? res.dokument.sha256_xml : res.dokument.sha256_pdf).slice(0, 12)}…).${res.dokument.protokoll ? ` Vermerk: ${res.dokument.protokoll}.` : ''}`);
@@ -324,6 +332,7 @@ export function RechnungDetailPage() {
     await load();
     // load() leert die Fehlermeldung — erst danach setzen, sonst wäre sie nie sichtbar.
     if (res.art === 'fehler') setError(res.meldung);
+    return true;
   }
 
   /** Nachholen: Rechnung ist erstellt, aber die E-Rechnung wurde (noch) nicht archiviert. */
@@ -563,6 +572,21 @@ export function RechnungDetailPage() {
       console.warn('[Rechnungen] Auslagen-Prüfung fehlgeschlagen', err);
     }
     weiter();
+  }
+
+  /**
+   * Anlagen-PDF (Migration 123): ist die Option für diese Rechnung an,
+   * wird beim Erstellen geprüft und erzeugt, beim Versand spätestens
+   * erzeugt (falls noch keine da ist). Sonst unverändert weiter.
+   */
+  function mitAnlagen(anlass: 'erstellen' | 'versenden', weiter: () => void, vorher?: () => Promise<boolean>) {
+    const st = anlagen.status;
+    const braucht = !!st?.aktiv && rechnung?.status !== 'storniert' && (anlass === 'erstellen' || !(st.versionen[0] ?? frischeAnlagen));
+    if (!braucht) {
+      void (async () => { if (vorher && !(await vorher())) return; weiter(); })();
+      return;
+    }
+    setAnlagenDialog({ anlass, vorher, weiter });
   }
 
   // Entwurf: im Hintergrund prüfen → Badge in der Kopfzeile (kein Dialog).
@@ -811,6 +835,14 @@ export function RechnungDetailPage() {
   const gesperrt = dokumente.length > 0;
   const storniert = status === 'storniert';
   const nurLesen = gesperrt || storniert;
+  // Neueste Fassung: geladener Stand oder die gerade erzeugte (höhere Version gewinnt).
+  const geladen = anlagen.status?.versionen[0] ?? null;
+  const aktuelleAnlagen = frischeAnlagen && (!geladen || frischeAnlagen.version > geladen.version) ? frischeAnlagen : geladen;
+  const anlagenRechnung = {
+    id: rechnung.id, rechnungsnummer: rechnung.rechnungsnummer, datum: rechnung.datum,
+    auftraggeber_id: rechnung.auftraggeber_id, status: rechnung.status,
+    rechnungPdfName: rechnungPdfFilename(rechnung.rechnungsnummer, standortTeil(standorte, rechnung.auftraggeber_id, rechnung.niederlassung_id ?? null)),
+  };
   const sperrText = gesperrt ? SPERR_HINWEIS : 'Rechnung storniert — keine Änderungen mehr';
   const korrekturBelege = gutschriften.filter((g) => g.art === 'storno' || g.art === 'teilgutschrift');
   const stornoBeleg = gutschriften.find((g) => g.art === 'storno');
@@ -874,7 +906,7 @@ export function RechnungDetailPage() {
           <button
             type="button" className="btn-primary"
             disabled={statusBusy}
-            onClick={() => void mitAuslagenPruefung('erstellen', () => void erstellen())}
+            onClick={() => void mitAuslagenPruefung('erstellen', () => mitAnlagen('erstellen', () => {}, erstellen))}
           >{statusBusy ? 'Erstelle …' : 'Rechnung erstellen'}</button>
         )}
         {status === 'offen' && (
@@ -1141,7 +1173,7 @@ export function RechnungDetailPage() {
               className="btn-secondary text-sm"
               disabled={status === 'entwurf' && !!vorpruefung}
               title={status === 'entwurf' && vorpruefung ? 'E-Rechnungs-Empfänger: erst „Rechnung erstellen" — dabei entsteht die E-Rechnung.' : undefined}
-              onClick={() => void mitAuslagenPruefung('versenden', () => setEmailOpen(true))}
+              onClick={() => void mitAuslagenPruefung('versenden', () => mitAnlagen('versenden', () => setEmailOpen(true)))}
             >
               {gesperrt ? 'E-Rechnung per E-Mail versenden' : 'Rechnung per E-Mail versenden'}
             </button>
@@ -1164,7 +1196,7 @@ export function RechnungDetailPage() {
               >{generatingPdf ? 'Generiert …' : 'PDF generieren'}</button>
             )}
             {gesperrt && (
-              <button type="button" className="btn-secondary text-sm" onClick={() => setEmailOpen(true)}>
+              <button type="button" className="btn-secondary text-sm" onClick={() => mitAnlagen('versenden', () => setEmailOpen(true))}>
                 E-Rechnung per E-Mail versenden
               </button>
             )}
@@ -1218,6 +1250,17 @@ export function RechnungDetailPage() {
           </ul>
         )}
       </section>
+
+      {/* Anlagen-PDF (Migration 123) */}
+      {anlagen.status && (
+        <AnlagenAbschnitt
+          rechnung={anlagenRechnung}
+          status={anlagen.status}
+          nurLesen={false}
+          onGeaendert={anlagen.neuLaden}
+          onErzeugen={() => setAnlagenDialog({ anlass: 'manuell', weiter: () => {} })}
+        />
+      )}
 
       {/* Zugeordnete Belege (Aufgabe 2) */}
       <section className="card space-y-2 p-5">
@@ -1386,6 +1429,23 @@ export function RechnungDetailPage() {
         />
       )}
 
+      {anlagenDialog && anlagen.status && (
+        <AnlagenErzeugenDialog
+          rechnung={anlagenRechnung}
+          status={anlagen.status}
+          anlass={anlagenDialog.anlass}
+          vorher={anlagenDialog.vorher}
+          onAbbrechen={() => { setAnlagenDialog(null); anlagen.neuLaden(); }}
+          onFertig={(v) => {
+            const w = anlagenDialog.weiter;
+            setAnlagenDialog(null);
+            anlagen.neuLaden();
+            if (v) { setFrischeAnlagen(v); setHinweis(`Anlagen-PDF erzeugt: ${v.pdf_pfad.split('/').pop()} (${v.dokumente} Dokumente).`); }
+            w();
+          }}
+        />
+      )}
+
       {emailOpen && (
         <RechnungEmailDialog
           rechnung={{
@@ -1400,6 +1460,12 @@ export function RechnungDetailPage() {
             belege_pdf_url: rechnung.belege_pdf_url,
             status: rechnung.status,
           }}
+          anlagen={aktuelleAnlagen && anlagen.status?.aktiv && rechnung.status !== 'storniert' ? {
+            pfad: aktuelleAnlagen.pdf_pfad,
+            version: aktuelleAnlagen.version,
+            dokumente: aktuelleAnlagen.dokumente,
+            bytes: aktuelleAnlagen.groesse_bytes,
+          } : null}
           erechnung={dokumente[0] ? {
             xmlPfad: dokumente[0].xml_pfad,
             pdfPfad: dokumente[0].pdf_pfad,

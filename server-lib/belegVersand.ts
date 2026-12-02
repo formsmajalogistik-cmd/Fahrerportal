@@ -8,17 +8,18 @@
 import { createClient } from '@supabase/supabase-js';
 import { HttpError } from './auth.js';
 
-export interface VersandBeleg { typ: 'rechnung' | 'gutschrift'; id: string }
+export interface VersandBeleg { typ: 'rechnung' | 'gutschrift'; id: string; /** Vermerk im Verlauf (z.B. mit Anlagen-PDF). */ notiz?: string | null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseVersandBeleg(v: unknown): VersandBeleg | null {
   if (!v || typeof v !== 'object') return null;
-  const o = v as { typ?: unknown; id?: unknown };
+  const o = v as { typ?: unknown; id?: unknown; notiz?: unknown };
   if ((o.typ !== 'rechnung' && o.typ !== 'gutschrift') || typeof o.id !== 'string' || !UUID.test(o.id)) {
     throw new HttpError(400, 'versand_beleg ungültig');
   }
-  return { typ: o.typ, id: o.id };
+  const notiz = typeof o.notiz === 'string' && o.notiz.trim() ? o.notiz.trim().slice(0, 300) : null;
+  return { typ: o.typ, id: o.id, notiz };
 }
 
 /** Liefert true, wenn der Eintrag gespeichert wurde. Wirft nie. */
@@ -39,7 +40,7 @@ export async function versandProtokollieren(
     const { error } = await supa.rpc('beleg_versand_eintragen', {
       p_typ: beleg.typ, p_id: beleg.id, p_art: art, p_weg: null, p_datum: null,
       p_empfaenger: daten.empfaenger, p_cc: daten.cc, p_absender: daten.absender,
-      p_betreff: daten.betreff, p_notiz: null, p_fehler: daten.fehler ? daten.fehler.slice(0, 500) : null,
+      p_betreff: daten.betreff, p_notiz: beleg.notiz ?? null, p_fehler: daten.fehler ? daten.fehler.slice(0, 500) : null,
     });
     if (error) {
       console.warn('[belegVersand] Protokoll fehlgeschlagen', error.message);

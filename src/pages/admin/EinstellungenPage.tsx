@@ -1,7 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import { SeitenRahmen } from '../../components/SeitenRahmen';
 
-interface SubNavItem { to: string; label: string }
+interface SubNavItem { to: string; label: string; end?: boolean }
 
 const subNav: SubNavItem[] = [
   { to: '/einstellungen/auftraggeber', label: 'Auftraggeber' },
@@ -12,7 +12,7 @@ const subNav: SubNavItem[] = [
   { to: '/einstellungen/gutschriften', label: 'Gutschriften' },
   { to: '/einstellungen/manuelle-empfaenger', label: 'Manuelle Empfänger' },
   { to: '/einstellungen/brief-vorlagen', label: 'Brief-Vorlagen' },
-  { to: '/einstellungen/auftrags-email', label: 'Auftrags-E-Mail' },
+  { to: '/einstellungen/email-vorlagen', label: 'E-Mail-Vorlagen', end: false },
   { to: '/einstellungen/firmendaten', label: 'Firmendaten (Rechnungen)' },
   { to: '/einstellungen/erechnung-export', label: 'E-Rechnungen exportieren' },
   { to: '/einstellungen/erechnung-test', label: 'E-Rechnung (Test)' },
@@ -35,7 +35,7 @@ export function EinstellungenPage() {
             <li key={item.to}>
               <NavLink
                 to={item.to}
-                end
+                end={item.end ?? true}
                 className={({ isActive }) =>
                   `inline-block rounded-t-lg px-4 py-2 text-sm font-medium transition ${
                     isActive

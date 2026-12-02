@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, useMemo } from 'react';
+import { anlagenSchemaVorhanden, parseUmfang, type AnlagenUmfang } from '../../lib/rechnungAnlagen';
 import { supabase } from '../../lib/supabase';
 import { XIcon } from '../../components/icons';
 import type { Auftraggeber, AuftraggeberKontakt } from '../../types/db';
@@ -64,6 +65,12 @@ export function AuftraggeberEditDialog({ initial, onClose, onSaved, kundennummer
   const [hauptsitzBez, setHauptsitzBez] = useState(initial?.hauptsitz_bezeichnung ?? '');
   const [nlSchema, setNlSchema] = useState(false);
   useEffect(() => { void niederlassungenVorhanden().then(setNlSchema); }, []);
+  // Anlagen-PDF zur Rechnung (Migration 123) — Niederlassungen erben.
+  const [anlagenSchema, setAnlagenSchema] = useState(false);
+  useEffect(() => { void anlagenSchemaVorhanden().then(setAnlagenSchema); }, []);
+  const initialAnlagen = initial as { anlagen_mit_rechnung?: boolean; anlagen_umfang?: unknown } | null | undefined;
+  const [anlagenAktiv, setAnlagenAktiv] = useState<boolean>(!!initialAnlagen?.anlagen_mit_rechnung);
+  const [anlagenUmfang, setAnlagenUmfang] = useState<AnlagenUmfang>(() => parseUmfang(initialAnlagen?.anlagen_umfang));
   const [email1, setEmail1]   = useState(initial?.email1 ?? '');
   const [email2, setEmail2]   = useState(initial?.email2 ?? '');
   const [externeAppName, setExterneAppName] = useState(initial?.externe_app_name ?? '');
@@ -180,6 +187,7 @@ export function AuftraggeberEditDialog({ initial, onClose, onSaved, kundennummer
         zahlungsziel_tage: zahlungszielN != null && Number.isFinite(zahlungszielN) ? zahlungszielN : null,
         rechnungsformat: (rechnungsformat as unknown as Json | null) ?? null,
         ...(nlSchema ? { hauptsitz_bezeichnung: hauptsitzBez.trim() || null } : {}),
+        ...(anlagenSchema ? { anlagen_mit_rechnung: anlagenAktiv, anlagen_umfang: anlagenUmfang as unknown as Json } : {}),
         ...(schemaOk ? {
           land_code: normLandCode(eRechnung.landCode),
           erechnung_format: eRechnung.format,
@@ -353,6 +361,32 @@ export function AuftraggeberEditDialog({ initial, onClose, onSaved, kundennummer
 
           {schemaOk && (
             <ERechnungFelder idPrefix="ag" wert={eRechnung} onChange={setERechnung} />
+          )}
+
+          {anlagenSchema && (
+            <div className="space-y-2 rounded-lg border border-maja-navy/10 p-4" data-testid="ag-anlagen">
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5 h-4 w-4" checked={anlagenAktiv} onChange={(e) => setAnlagenAktiv(e.target.checked)} />
+                <span>
+                  <span className="font-semibold text-maja-navy">Anlagen mit der Rechnung versenden</span>
+                  <span className="block text-xs text-maja-muted">
+                    Protokoll und Belege der Touren als separate PDF zur Rechnungs-Mail. Die Rechnungsdatei bleibt unverändert.
+                    Gilt auch für die Niederlassungen; je Rechnung ab- oder anwählbar.
+                  </span>
+                </span>
+              </label>
+              {anlagenAktiv && (
+                <div className="flex flex-col gap-1 pl-6 text-sm sm:flex-row sm:flex-wrap sm:gap-4">
+                  {([['protokoll', 'Protokoll-PDF der verknüpften Formulare'], ['belege', 'Belege (Zusätze)'], ['weitere', 'weitere Dokumente der Tour']] as const).map(([k, l]) => (
+                    <label key={k} className="flex items-center gap-2">
+                      <input type="checkbox" className="h-4 w-4" checked={anlagenUmfang[k]}
+                             onChange={(e) => setAnlagenUmfang((u) => ({ ...u, [k]: e.target.checked }))} />
+                      {l}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Niederlassungen (weitere Standorte) */}

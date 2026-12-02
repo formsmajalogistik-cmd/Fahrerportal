@@ -6,6 +6,7 @@
 // (Kennzeichen je Beleg, mit dem AKTUELLEN Kennzeichen der Tour). Versand
 // über denselben Weg wie in „Eingänge" (große Anhänge möglich). Der
 // ursprüngliche Mail-Thread bleibt unberührt (keine Antwort an den Absender).
+import { ladeStandorte, standortTeil } from '../../lib/niederlassungen';
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../auth/AuthContext';
@@ -76,7 +77,12 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
       if (ab) return;
       if (tRes.error || !tRes.data) { setFehler(tRes.error?.message ?? 'Tour nicht gefunden.'); return; }
       const t = tRes.data as unknown as TourDaten;
-      const werte = await buildPlatzhalter(t, { auftraggeberName: t.auftraggeber?.name ?? null });
+      const tt = t as unknown as { auftraggeber_id?: string | null; niederlassung_id?: string | null };
+      const standorte = await ladeStandorte().catch(() => null);
+      const werte = await buildPlatzhalter(t, {
+        auftraggeberName: t.auftraggeber?.name ?? null,
+        niederlassung: standortTeil(standorte, tt.auftraggeber_id ?? null, tt.niederlassung_id ?? null),
+      });
       if (ab) return;
       setTour(t);
       const usable = mbs.filter((m) => m.address.trim() !== '');

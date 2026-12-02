@@ -45,7 +45,8 @@ const BriefDetailPage = lazySeite(() => import('./pages/admin/briefe/BriefDetail
 const TankkartenPage = lazySeite(() => import('./pages/admin/briefe/TankkartenPage'), 'TankkartenPage');
 const BriefVorlagenPage = lazySeite(() => import('./pages/admin/BriefVorlagenPage'), 'BriefVorlagenPage');
 const GutschriftSettingsPage = lazySeite(() => import('./pages/admin/GutschriftSettingsPage'), 'GutschriftSettingsPage');
-const AuftragsEmailSettingsPage = lazySeite(() => import('./pages/admin/AuftragsEmailSettingsPage'), 'AuftragsEmailSettingsPage');
+const EmailVorlagenPage = lazySeite(() => import('./pages/admin/EmailVorlagenPage'), 'EmailVorlagenPage');
+const FormularMailsPage = lazySeite(() => import('./pages/admin/EmailVorlagenPage'), 'FormularMailsPage');
 const GutschriftenListPage = lazySeite(() => import('./pages/admin/gutschriften/GutschriftenListPage'), 'GutschriftenListPage');
 const GutschriftNewPage = lazySeite(() => import('./pages/admin/gutschriften/GutschriftNewPage'), 'GutschriftNewPage');
 const GutschriftDetailPage = lazySeite(() => import('./pages/admin/gutschriften/GutschriftDetailPage'), 'GutschriftDetailPage');
@@ -199,7 +200,11 @@ export default function App() {
               <Route path="gutschriften" element={<GutschriftSettingsPage />} />
               <Route path="manuelle-empfaenger" element={<ManuelleEmpfaengerPage />} />
               <Route path="brief-vorlagen" element={<BriefVorlagenPage />} />
-              <Route path="auftrags-email" element={<AuftragsEmailSettingsPage />} />
+              <Route path="email-vorlagen" element={<EmailVorlagenPage />} />
+              <Route path="email-vorlagen/formular/:tplId" element={<FormularMailsPage />} />
+              <Route path="email-vorlagen/:id" element={<EmailVorlagenPage />} />
+              {/* Alte Seite „Auftrags-E-Mail" → E-Mail-Vorlagen */}
+              <Route path="auftrags-email" element={<Navigate to="/einstellungen/email-vorlagen/auftrag" replace />} />
               <Route path="firmendaten" element={<FirmendatenPage />} />
               <Route path="erechnung-export" element={<ERechnungExportPage />} />
               <Route path="erechnung-test" element={<ERechnungTestPage />} />

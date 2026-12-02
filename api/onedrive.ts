@@ -10,6 +10,9 @@
 //   delete-pdf     POST  body: { path, formular_id }
 //   files          GET   ?folder=
 //   archiv-urls    POST  body: { paths[] }  → kurzlebige Direkt-Links (nur Admin, nur Archiv)
+//   direkt-urls    POST  body: { paths[] }  → Direkt-Link + Größe je Datei unter Maja-Logistik/
+//                  (nur Admin, nur lesen; null = nicht vorhanden) — für die Anlagen-PDF,
+//                  damit große Quelldateien nicht durch die Function laufen
 //   erechnung-archivieren POST body: { beleg, id, xml_base64?, pdf_base64 }
 //                  (nur Admin; legt XML + PDF-Lesekopie unveränderlich ab)
 //
@@ -23,7 +26,7 @@
 import { getAuthedUser, HttpError } from '../server-lib/auth.js';
 import { assertCanAccessPdfPath, assertCanAccessTourDokument } from '../server-lib/formularAuth.js';
 import {
-  createUploadSession, deleteFile, downloadFile, getDownloadUrl, getItemMeta, listChildren, renameItem, uploadFile,
+  createUploadSession, deleteFile, downloadFile, getDownloadInfo, getDownloadUrl, getItemMeta, listChildren, renameItem, uploadFile,
 } from '../server-lib/graph.js';
 import { ARCHIV_ROOT, archiviereERechnung } from '../server-lib/erechnungArchiv.js';
 import { contentDisposition, istUnsichererPfad } from '../server-lib/paths.js';
@@ -258,6 +261,27 @@ export default async function handler(req: Req, res: Res) {
         await Promise.all(paths.slice(i, i + 6).map(async (p) => { urls[p] = await getDownloadUrl(p); }));
       }
       res.status(200).json({ ok: true, urls });
+      return;
+    }
+
+    // ---- DIREKT-URLS (Anlagen-PDF) -------------------------------------
+    // Wie archiv-urls, aber für Quelldateien der Anlagen (Protokolle,
+    // Belege, Tour-Dokumente): nur Admin, nur unter Maja-Logistik/, nur
+    // lesen. Liefert zusätzlich die Größe; null = Datei nicht gefunden.
+    if (action === 'direkt-urls') {
+      if (user.role !== 'admin') throw new HttpError(403, 'Nur Admins.');
+      const paths = Array.isArray(body.paths) ? body.paths.filter((x): x is string => typeof x === 'string') : [];
+      if (paths.length === 0 || paths.length > 60) throw new HttpError(400, 'paths: 1–60 Pfade erforderlich');
+      for (const p of paths) {
+        if (istUnsichererPfad(p) || !p.startsWith('Maja-Logistik/')) throw new HttpError(400, `Ungültiger Pfad: ${p.slice(0, 120)}`);
+      }
+      const dateien: Record<string, { url: string; size: number } | null> = {};
+      for (let i = 0; i < paths.length; i += 6) {
+        await Promise.all(paths.slice(i, i + 6).map(async (p) => {
+          try { dateien[p] = await getDownloadInfo(p); } catch { dateien[p] = null; }
+        }));
+      }
+      res.status(200).json({ ok: true, dateien });
       return;
     }
 

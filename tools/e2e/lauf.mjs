@@ -46,6 +46,10 @@ const LAEUFE = [
   ['erechnung-zugferd', 'E-Rechnung: ZUGFeRD im App-Ablauf', ['light']],
   ['erechnung-zugferd', 'E-Rechnung: ZUGFeRD auf dem Handy (CPU gedrosselt)', ['light', 'mobil']],
   ['erechnung-export', 'E-Rechnung: Archiv-Export', ['light']],
+  ['email-vorlagen', 'E-Mail-Vorlagen: Übersicht, Editor, Vorschau, Formular-Mails', ['light']],
+  ['email-vorlagen', 'E-Mail-Vorlagen mobil/dunkel', ['dark', 'mobil']],
+  ['rechnung-anlagen', 'Anlagen-PDF zur Rechnung: Prüfung, Erzeugen, Versand, Abwahl', ['light']],
+  ['rechnung-anlagen', 'Anlagen-PDF zur Rechnung mobil/dunkel', ['dark', 'mobil']],
 ];
 
 const filter = process.argv.slice(2).filter((a) => !a.startsWith('-'));
