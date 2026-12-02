@@ -16,7 +16,7 @@ import { loadMailboxes, type MailboxConfig } from '../../lib/mailboxSettings';
 import { bodyWithSignatureHtml, signatureFromProfile } from '../../lib/emailSignature';
 import { buildPlatzhalter, resolveAuftragsText, type AuftragsTour } from '../../lib/auftragsEmail';
 import { EmailRecipientPicker, useEmailOptions } from '../../components/EmailRecipientPicker';
-import { formatDateTime } from '../../lib/touren';
+import { formatDate, formatDateTime } from '../../lib/touren';
 import { mbText } from '../../lib/mailVersand';
 import { istZweiKennzeichen, kennzeichenImSlot } from '../../lib/zusatzKennzeichen';
 import {
@@ -108,24 +108,31 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
   const kzFuer = (slot: 'hin' | 'rueck') => kennzeichenImSlot(tour?.kennzeichen, slot) ?? '';
 
   async function belegePdf(): Promise<{ blob: Blob; anzahlBilder: number }> {
-    const [{ generateBelegePdf }, { pdfToJpegPages }, { compressImage }] = await Promise.all([
+    // Einzelseiten-Layout (ein Beleg je Seite) — für Mails besser lesbar
+    // als das Raster des Belege-Reiters. PDF-Belege werden Seite für Seite
+    // unverändert übernommen; Fotos wie im Belege-Reiter aufbereitet.
+    const [{ generateBelegePdfEinzeln }, { pdfToJpegPages }, { compressImage }] = await Promise.all([
       import('./belege/belegPdf'), import('../../lib/pdfSeiten'), import('../../lib/photo'),
     ]);
-    const bilder: Array<{ blob: Blob; kennzeichen: string | null }> = [];
+    const belegListe: import('./belege/belegPdf').EinzelBeleg[] = [];
     for (const [i, b] of gewaehlt.entries()) {
       setBusy(`Beleg ${i + 1} von ${gewaehlt.length} wird vorbereitet …`);
       const blob = await fetchAttachmentBlob({ mailbox, messageId: b.messageId, attachmentId: b.attachmentId, disposition: 'attachment' });
       const kennzeichen = kzFuer(b.slot) || null;
       if (b.contentType === 'application/pdf') {
-        for (const seite of await pdfToJpegPages(new File([blob], b.name, { type: 'application/pdf' }))) {
-          bilder.push({ blob: await compressImage(seite), kennzeichen });
-        }
+        belegListe.push({ art: 'pdf', bytes: new Uint8Array(await blob.arrayBuffer()), kennzeichen, name: b.name });
       } else {
-        bilder.push({ blob: await compressImage(new File([blob], b.name, { type: b.contentType })), kennzeichen });
+        belegListe.push({ art: 'bild', blob: await compressImage(new File([blob], b.name, { type: b.contentType })), kennzeichen, name: b.name });
       }
     }
     setBusy('Belege-PDF wird erstellt …');
-    return { blob: await generateBelegePdf({ images: bilder, layout: 12 }), anzahlBilder: bilder.length };
+    const titel = tour ? `Belege ${tour.tour_id ?? ''} — ${tour.ziel_stadt}${tour.enddatum ? `, ${formatDate(tour.enddatum)}` : ''}` : 'Belege';
+    const pdf = await generateBelegePdfEinzeln(belegListe, {
+      titel,
+      // Nicht lesbares PDF (z.B. verschlüsselt): Seiten als Bilder.
+      pdfAlsBilder: async (bytes, name) => Promise.all((await pdfToJpegPages(new File([bytes as BlobPart], name, { type: 'application/pdf' }))).map((f) => compressImage(f))),
+    });
+    return { blob: pdf, anzahlBilder: belegListe.length };
   }
 
   async function pdfAnsehen() {

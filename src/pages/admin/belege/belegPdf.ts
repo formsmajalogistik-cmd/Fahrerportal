@@ -1,4 +1,5 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFName, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { entferneFormularfelder } from '../../../lib/pdfFormularfelder';
 
 export type Layout = 12 | 16;
 
@@ -149,6 +150,146 @@ export async function generateBelegePdf({ images, layout }: PdfOptions): Promise
     }
   }
 
+  const out = await doc.save();
+  return new Blob([out as unknown as ArrayBuffer], { type: 'application/pdf' });
+}
+
+// ============================================================
+// Variante „Einzeln" (für den Mail-Versand und die Anlagen-PDF):
+// jeder Beleg auf einer eigenen Seite, so groß wie möglich, Seite im
+// passenden Format (hoch/quer), nie über die Originalgröße hinaus
+// vergrößert (1 Pixel = 1 pt). Schlichter Kopf (Titel + „Beleg x von n"),
+// Kennzeichen je Beleg wie im Raster. PDF-Belege werden Seite für Seite
+// als Vektor übernommen (kein Neuberechnen der Inhalte), Formularfelder
+// vorher entfernt (flatten). Die Raster-Variante oben bleibt unverändert.
+// ============================================================
+
+export type EinzelBeleg =
+  | { art: 'bild'; blob: Blob; kennzeichen?: string | null; name?: string }
+  | { art: 'pdf'; bytes: Uint8Array; kennzeichen?: string | null; name?: string };
+
+export interface EinzelOptionen {
+  /** Kopfzeile links, z.B. „Belege T-2026-0302 — Hamburg, 09.11.2026". */
+  titel: string;
+  /** Nicht lesbares PDF (z.B. verschlüsselt) → als Bilder (Rückfall). */
+  pdfAlsBilder?: (bytes: Uint8Array, name: string) => Promise<Blob[]>;
+}
+
+const KOPF_H = 22;          // pt
+const EINZEL_RAND = 22.68;  // 8 mm
+
+function kennzeichenOverlay(page: PDFPage, font: PDFFont, text: string, x: number, y: number, drawW: number, drawH: number) {
+  const fontSize = Math.max(9, Math.min(16, drawW * 0.03));
+  const padX = fontSize * 0.45;
+  const padY = fontSize * 0.25;
+  const boxW = font.widthOfTextAtSize(text, fontSize) + 2 * padX;
+  const boxH = font.heightAtSize(fontSize) + 2 * padY;
+  const boxLeft = x + 0.02 * drawW;
+  const boxTop = y + drawH - 0.02 * drawH;
+  page.drawRectangle({ x: boxLeft, y: boxTop - boxH, width: boxW, height: boxH, color: rgb(1, 1, 1), opacity: 0.8, borderWidth: 0 });
+  page.drawText(text, { x: boxLeft + padX, y: boxTop - boxH + padY, size: fontSize, font, color: rgb(0, 0, 0) });
+}
+
+function einzelSeite(doc: PDFDocument, quer: boolean): { page: PDFPage; flaeche: { x: number; y: number; w: number; h: number } } {
+  const [w, h] = quer ? [A4_H, A4_W] : [A4_W, A4_H];
+  const page = doc.addPage([w, h]);
+  return { page, flaeche: { x: EINZEL_RAND, y: EINZEL_RAND, w: w - 2 * EINZEL_RAND, h: h - 2 * EINZEL_RAND - KOPF_H } };
+}
+
+function kopf(page: PDFPage, font: PDFFont, fontBold: PDFFont, titel: string, nr: number, gesamt: number) {
+  const { width, height } = page.getSize();
+  const y = height - EINZEL_RAND - 12;
+  const grau = rgb(0.35, 0.35, 0.35);
+  const rechts = `Beleg ${nr} von ${gesamt}`;
+  const rw = font.widthOfTextAtSize(rechts, 9);
+  let t = titel;
+  while (t.length > 4 && fontBold.widthOfTextAtSize(t, 9) > width - 2 * EINZEL_RAND - rw - 20) t = `${t.slice(0, -2)}…`;
+  page.drawText(t, { x: EINZEL_RAND, y, size: 9, font: fontBold, color: grau });
+  page.drawText(rechts, { x: width - EINZEL_RAND - rw, y, size: 9, font, color: grau });
+  page.drawLine({ start: { x: EINZEL_RAND, y: y - 5 }, end: { x: width - EINZEL_RAND, y: y - 5 }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
+}
+
+/**
+ * Hängt Belege im Einzelseiten-Layout an `doc` an. Liefert die Zahl der
+ * erzeugten Seiten (mehrseitige PDF-Belege = mehrere Seiten).
+ */
+export async function belegeEinzelnAnhaengen(doc: PDFDocument, belege: EinzelBeleg[], opt: EinzelOptionen): Promise<number> {
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+  // Erst alles in Seiten-Bausteine zerlegen, damit „Beleg x von n" stimmt.
+  type Baustein =
+    | { typ: 'bild'; bytes: Uint8Array; kennzeichen: string }
+    | { typ: 'seite'; quelle: PDFDocument; index: number; kennzeichen: string };
+  const bausteine: Baustein[] = [];
+  for (const b of belege) {
+    const kz = (b.kennzeichen ?? '').trim();
+    if (b.art === 'bild') { bausteine.push({ typ: 'bild', bytes: await blobToBytes(b.blob), kennzeichen: kz }); continue; }
+    let quelle: PDFDocument | null = null;
+    try {
+      quelle = await PDFDocument.load(b.bytes, { ignoreEncryption: false });
+      // Eingebettet wird nur der Seiteninhalt (Annotationen fallen weg). Damit
+      // ausgefüllte Werte externer Belege nicht verschwinden, werden vorhandene
+      // Formularfelder eingebrannt (flatten). getForm() nur bei vorhandener
+      // AcroForm (legt sonst eine an); scheitert flatten, nur die Felder
+      // entfernen wie bei den Protokollen (entferneFormularfelder).
+      if (quelle.catalog.has(PDFName.of('AcroForm'))) {
+        try { quelle.getForm().flatten(); } catch { entferneFormularfelder(quelle); }
+      }
+    } catch {
+      quelle = null;
+    }
+    if (quelle) {
+      for (let i = 0; i < quelle.getPageCount(); i++) bausteine.push({ typ: 'seite', quelle, index: i, kennzeichen: kz });
+    } else if (opt.pdfAlsBilder) {
+      for (const bild of await opt.pdfAlsBilder(b.bytes, b.name ?? 'beleg.pdf')) bausteine.push({ typ: 'bild', bytes: await blobToBytes(bild), kennzeichen: kz });
+    } else {
+      throw new Error(`PDF-Beleg „${b.name ?? 'ohne Namen'}" kann nicht gelesen werden.`);
+    }
+  }
+
+  const gesamt = bausteine.length;
+  for (const [n, bs] of bausteine.entries()) {
+    if (bs.typ === 'bild') {
+      let img;
+      try { img = await doc.embedJpg(bs.bytes); } catch { img = await doc.embedPng(bs.bytes); }
+      const quer = img.width > img.height;
+      const { page, flaeche } = einzelSeite(doc, quer);
+      kopf(page, font, fontBold, opt.titel, n + 1, gesamt);
+      const s = Math.min(flaeche.w / img.width, flaeche.h / img.height, 1);
+      const w = img.width * s; const h = img.height * s;
+      const x = flaeche.x + (flaeche.w - w) / 2; const y = flaeche.y + (flaeche.h - h);   // oben bündig unter dem Kopf
+      page.drawImage(img, { x, y, width: w, height: h });
+      if (bs.kennzeichen) kennzeichenOverlay(page, fontBold, bs.kennzeichen, x, y, w, h);
+    } else {
+      const src = bs.quelle.getPage(bs.index);
+      const [eingebettet] = await doc.embedPages([src]);
+      const winkel = ((src.getRotation().angle % 360) + 360) % 360;
+      const gedreht = winkel === 90 || winkel === 270;
+      const bw = gedreht ? eingebettet.height : eingebettet.width;   // sichtbare Breite
+      const bh = gedreht ? eingebettet.width : eingebettet.height;
+      const quer = bw > bh;
+      const { page, flaeche } = einzelSeite(doc, quer);
+      kopf(page, font, fontBold, opt.titel, n + 1, gesamt);
+      const s = Math.min(flaeche.w / bw, flaeche.h / bh, 1);
+      const w = bw * s; const h = bh * s;
+      const x = flaeche.x + (flaeche.w - w) / 2; const y = flaeche.y + (flaeche.h - h);
+      // /Rotate der Quelle nachbilden (drawPage dreht um die linke untere Ecke).
+      const ew = eingebettet.width * s; const eh = eingebettet.height * s;
+      if (winkel === 90) page.drawPage(eingebettet, { x, y: y + h, width: ew, height: eh, rotate: degrees(-90) });
+      else if (winkel === 180) page.drawPage(eingebettet, { x: x + w, y: y + h, width: ew, height: eh, rotate: degrees(180) });
+      else if (winkel === 270) page.drawPage(eingebettet, { x: x + w, y, width: ew, height: eh, rotate: degrees(90) });
+      else page.drawPage(eingebettet, { x, y, width: ew, height: eh });
+      if (bs.kennzeichen) kennzeichenOverlay(page, fontBold, bs.kennzeichen, x, y, w, h);
+    }
+  }
+  return gesamt;
+}
+
+/** Eigene Belege-PDF im Einzelseiten-Layout (Mail-Versand). */
+export async function generateBelegePdfEinzeln(belege: EinzelBeleg[], opt: EinzelOptionen): Promise<Blob> {
+  const doc = await PDFDocument.create();
+  await belegeEinzelnAnhaengen(doc, belege, opt);
   const out = await doc.save();
   return new Blob([out as unknown as ArrayBuffer], { type: 'application/pdf' });
 }

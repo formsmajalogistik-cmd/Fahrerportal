@@ -161,6 +161,11 @@ const { createRequire } = await import('node:module'); const { dirname } = await
 const fonts = `${dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))}/standard_fonts/`;
 const pdf = await pdfjs.getDocument({ data: new Uint8Array(pdfBytes), standardFontDataUrl: fonts, verbosity: 0 }).promise;
 let pdfText = ''; for (let i = 1; i <= pdf.numPages; i++) pdfText += (await (await pdf.getPage(i)).getTextContent()).items.map((x) => x.str).join(' ');
+const seitenTexte = []; for (let i = 1; i <= pdf.numPages; i++) seitenTexte.push((await (await pdf.getPage(i)).getTextContent()).items.map((x) => x.str).join(' '));
+pr(`Belege-PDF „Einzeln": 2 Belege → 2 Seiten, Kopf „Beleg x von 2", PDF-Quittung als Text übernommen (${(pdfBytes.length / 1024).toFixed(0)} KB)`,
+  pdf.numPages === 2 && /Beleg 1 von 2/.test(seitenTexte[0]) && /Beleg 2 von 2/.test(seitenTexte[1]) && seitenTexte[1].includes('Tankquittung 54,20')
+  && seitenTexte[0].includes('HB-NEU 5') && seitenTexte[1].includes('HH-AB 1234'), seitenTexte);
+console.log(`  info  Belege-PDF Größe: ${pdfBytes.length} Bytes`);
 pr('Belege-PDF: neues Hin-Kennzeichen am Foto, Rück-Kennzeichen an der Quittung (ABA)', pdfText.includes('HB-NEU 5') && pdfText.includes('HH-AB 1234') && !pdfText.includes('HB-HI 1'), pdfText.slice(0, 200));
 const v = log.versand[0];
 pr('Vermerk gespeichert: 2 Belege, Quellen m1/a1 + m1/a2, Kennzeichen, Empfänger, PDF-Pfad',
