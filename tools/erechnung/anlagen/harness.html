@@ -1,0 +1,143 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Anlagen-Prototyp (Browser)</title>
+<!-- Läuft im echten Chromium (Playwright): synthetische Belege zeichnen und
+     PDF-Seiten mit pdf.js in JPEG umwandeln — genau der Weg, den die App im
+     Browser gehen würde. Keine echten Daten. -->
+<script type="module">
+import * as pdfjs from '/pdfjs/pdf.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.mjs';
+
+const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const blobB64 = async (blob) => b64(new Uint8Array(await blob.arrayBuffer()));
+const toBlob = (c, typ, q) => new Promise((ok) => c.toBlob(ok, typ, q));
+
+// Pseudozufall (reproduzierbar)
+let seed = 42; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+
+/** Kassenbon wie fotografiert: Thermopapier, Schatten, leichte Drehung, Kleingedrucktes. */
+function kassenbon(zeilen, { breite = 1600, hoehe = 2600, papier = '#f4f1ea', drehung = -1.2, schrift = 30 } = {}) {
+  const c = document.createElement('canvas'); c.width = breite; c.height = hoehe;
+  const x = c.getContext('2d');
+  // Untergrund (Tisch) mit Verlauf
+  const g = x.createLinearGradient(0, 0, breite, hoehe); g.addColorStop(0, '#6b6257'); g.addColorStop(1, '#3d3832');
+  x.fillStyle = g; x.fillRect(0, 0, breite, hoehe);
+  x.save(); x.translate(breite / 2, hoehe / 2); x.rotate(drehung * Math.PI / 180);
+  const bw = breite * 0.62; const bh = hoehe * 0.9;
+  x.shadowColor = 'rgba(0,0,0,0.45)'; x.shadowBlur = 30; x.fillStyle = papier; x.fillRect(-bw / 2, -bh / 2, bw, bh); x.shadowBlur = 0;
+  // Papierkörnung
+  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(0,0,0,${rnd() * 0.05})`; x.fillRect(-bw / 2 + rnd() * bw, -bh / 2 + rnd() * bh, 2, 2); }
+  x.fillStyle = '#26221e'; x.textBaseline = 'top';
+  let y = -bh / 2 + 50;
+  for (const z of zeilen) {
+    const groesse = z.klein ? schrift * 0.62 : z.gross ? schrift * 1.35 : schrift;
+    x.font = `${z.fett ? 'bold ' : ''}${groesse}px "DejaVu Sans Mono", "Courier New", monospace`;
+    const t = typeof z === 'string' ? z : z.t;
+    const tw = x.measureText(t).width;
+    const xx = z.mitte ? -tw / 2 : z.rechts ? bw / 2 - 40 - tw : -bw / 2 + 40;
+    if (!z.leer) x.fillText(t, xx, y);
+    y += groesse * 1.32;
+  }
+  x.restore();
+  // Unschärfe/Blitz-Hotspot
+  const hg = x.createRadialGradient(breite * 0.65, hoehe * 0.3, 10, breite * 0.65, hoehe * 0.3, breite * 0.6);
+  hg.addColorStop(0, 'rgba(255,255,255,0.16)'); hg.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = hg; x.fillRect(0, 0, breite, hoehe);
+  return c;
+}
+
+/** Fahrzeugfoto (synthetisch): Karosserie-Formen, Kennzeichen, Schaden. */
+function fahrzeugfoto(kz, beschriftung) {
+  const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const x = c.getContext('2d');
+  const himmel = x.createLinearGradient(0, 0, 0, 1200); himmel.addColorStop(0, '#9fb4c7'); himmel.addColorStop(0.55, '#d9dde0'); himmel.addColorStop(0.56, '#6f6f6b'); himmel.addColorStop(1, '#4c4b48');
+  x.fillStyle = himmel; x.fillRect(0, 0, 1600, 1200);
+  x.fillStyle = '#1f3a5c'; x.beginPath(); x.roundRect(220, 520, 1160, 330, 60); x.fill();
+  x.fillStyle = '#284a73'; x.beginPath(); x.roundRect(420, 360, 720, 220, 70); x.fill();
+  x.fillStyle = '#a9c2d6'; x.fillRect(480, 400, 280, 150); x.fillRect(800, 400, 280, 150);
+  x.fillStyle = '#111'; for (const xx of [420, 1180]) { x.beginPath(); x.arc(xx, 860, 115, 0, 7); x.fill(); x.fillStyle = '#888'; x.beginPath(); x.arc(xx, 860, 55, 0, 7); x.fill(); x.fillStyle = '#111'; }
+  x.fillStyle = '#fff'; x.fillRect(640, 740, 320, 70); x.strokeStyle = '#000'; x.lineWidth = 4; x.strokeRect(640, 740, 320, 70);
+  x.fillStyle = '#1d4fa8'; x.fillRect(640, 740, 34, 70);
+  x.fillStyle = '#000'; x.font = 'bold 46px "DejaVu Sans", Arial'; x.fillText(kz, 690, 793);
+  x.strokeStyle = '#c0392b'; x.lineWidth = 6; x.beginPath(); x.arc(1250, 640, 60, 0, 7); x.stroke();
+  x.fillStyle = 'rgba(0,0,0,0.55)'; x.fillRect(0, 1120, 1600, 80); x.fillStyle = '#fff'; x.font = '34px "DejaVu Sans", Arial'; x.fillText(beschriftung, 30, 1172);
+  for (let i = 0; i < 25000; i++) { x.fillStyle = `rgba(${rnd() > 0.5 ? 255 : 0},${rnd() > 0.5 ? 255 : 0},${rnd() > 0.5 ? 255 : 0},0.06)`; x.fillRect(rnd() * 1600, rnd() * 1200, 2, 2); }
+  return c;
+}
+
+window.erzeugeSynthetisch = async (kz) => {
+  const tse = 'TSE-Signatur: MEUCIQDmuster9f3a7c1e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c';
+  const tank = kassenbon([
+    { t: 'MUSTER-TANKSTELLE', gross: true, fett: true, mitte: true }, { t: 'Musterweg 1 · 28195 Bremen', mitte: true }, { t: 'Tel. 0421 000000', mitte: true }, { leer: true, t: '' },
+    { t: 'Rechnung Nr. 004711   03.12.2026 08:14' }, { t: 'Kasse 2  Bed. 07' }, { leer: true, t: '' },
+    { t: 'Super E10          43,12 l' }, { t: '  1,789 EUR/l              77,14 EUR', fett: true }, { t: 'Scheibenreiniger             4,99 EUR' }, { leer: true, t: '' },
+    { t: 'SUMME                    82,13 EUR', gross: true, fett: true }, { t: 'Kartenzahlung (girocard)  82,13 EUR' }, { leer: true, t: '' },
+    { t: 'Netto 69,02  MwSt 19% 13,11  Brutto 82,13' }, { leer: true, t: '' },
+    { t: `Kennzeichen: ${kz}   KM-Stand: 48 211`, fett: true }, { leer: true, t: '' },
+    { t: 'USt-IdNr. DE000000000  St.-Nr. 00/000/00000', klein: true }, { t: 'TSE-Seriennr. 7a5b3c1d0e9f8a7b6c5d4e3f2a1b0c9d', klein: true },
+    { t: 'Signaturzähler 104 233  Start 08:13:51  Ende 08:14:07', klein: true }, { t: tse.slice(0, 52), klein: true }, { t: tse.slice(52, 104), klein: true },
+    { t: 'Vielen Dank für Ihren Besuch — Muster-Daten', klein: true, mitte: true },
+  ]);
+  const park = kassenbon([
+    { t: 'PARKHAUS MUSTERSTADT', gross: true, fett: true, mitte: true }, { t: 'Einfahrt 02.12.2026 21:40', mitte: true }, { t: 'Ausfahrt 03.12.2026 07:55', mitte: true }, { leer: true, t: '' },
+    { t: 'Parkdauer 10 h 15 min' }, { t: 'Tarif Tag/Nacht' }, { leer: true, t: '' }, { t: 'Betrag                   14,00 EUR', gross: true, fett: true },
+    { t: 'darin 19% MwSt             2,24 EUR' }, { leer: true, t: '' }, { t: 'Beleg-Nr. P-2026-120399', klein: true }, { t: 'Betreiber: Muster Parken GmbH, HRB 00000', klein: true },
+  ], { hoehe: 2000, drehung: 2.3, papier: '#f7f7f2' });
+  const wasch = kassenbon([
+    { t: 'WASCHPARK MUSTER', gross: true, fett: true, mitte: true }, { t: '03.12.2026 09:02  Programm 3', mitte: true }, { leer: true, t: '' },
+    { t: 'Intensivwäsche + Unterboden  12,90 EUR', fett: true }, { t: 'MwSt 19%                    2,06 EUR' }, { leer: true, t: '' },
+    { t: `Fahrzeug ${kz}` }, { t: 'Kleingedrucktes: Für Schäden an Antennen, Spiegeln und Anbauteilen wird keine Haftung übernommen.', klein: true },
+  ], { breite: 1400, hoehe: 1700, drehung: 0, papier: '#ffffff' });
+  // Waschanlage als „Scan" (PNG mit Transparenz an den Rändern — muss für PDF/A geglättet werden)
+  const scan = document.createElement('canvas'); scan.width = wasch.width; scan.height = wasch.height; const sx = scan.getContext('2d');
+  sx.clearRect(0, 0, scan.width, scan.height); sx.drawImage(wasch, 60, 60, wasch.width - 120, wasch.height - 120);
+  const foto1 = fahrzeugfoto(kz, 'Front · 03.12.2026 07:58'); const foto2 = fahrzeugfoto(kz, 'Kratzer Tür hinten rechts');
+  return {
+    tankJpg: await blobB64(await toBlob(tank, 'image/jpeg', 0.9)),
+    parkJpg: await blobB64(await toBlob(park, 'image/jpeg', 0.9)),
+    waschPng: await blobB64(await toBlob(scan, 'image/png')),
+    foto1Jpg: await blobB64(await toBlob(foto1, 'image/jpeg', 0.85)),
+    foto2Jpg: await blobB64(await toBlob(foto2, 'image/jpeg', 0.85)),
+  };
+};
+
+/** Bild (JPEG/PNG) → JPEG ohne Transparenz (weißer Grund), optional verkleinert. */
+window.alsJpeg = async (datenB64, typ, maxSeite, qualitaet) => {
+  const bmp = await createImageBitmap(new Blob([unb64(datenB64)], { type: typ }));
+  const f = Math.min(1, maxSeite / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * f); c.height = Math.round(bmp.height * f);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+  return { jpeg: await blobB64(await toBlob(c, 'image/jpeg', qualitaet)), breite: c.width, hoehe: c.height };
+};
+
+/** PDF → JPEG je Seite (weißer Grund, sRGB). Mit Zeit- und Speichermessung. */
+window.rendere = async (pdfB64, dpi, qualitaet) => {
+  const t0 = performance.now();
+  const heap0 = performance.memory?.usedJSHeapSize ?? 0;
+  const pdf = await pdfjs.getDocument({ data: unb64(pdfB64), standardFontDataUrl: '/pdfjs-fonts/' }).promise;
+  const seiten = []; let maxPixel = 0; let heapMax = heap0;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const ts = performance.now();
+    const page = await pdf.getPage(i);
+    const vp = page.getViewport({ scale: dpi / 72 });
+    const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: x, viewport: vp, background: 'rgb(255,255,255)' }).promise;
+    maxPixel = Math.max(maxPixel, c.width * c.height);
+    heapMax = Math.max(heapMax, performance.memory?.usedJSHeapSize ?? 0);
+    const blob = await toBlob(c, 'image/jpeg', qualitaet);
+    page.cleanup(); c.width = 0; c.height = 0;
+    seiten.push({ jpeg: await blobB64(blob), bytes: blob.size, ms: Math.round(performance.now() - ts), breite: Math.ceil(vp.width), hoehe: Math.ceil(vp.height) });
+  }
+  await pdf.destroy();
+  return { seiten, ms: Math.round(performance.now() - t0), canvasMB: Math.round(maxPixel * 4 / 1048576 * 10) / 10, heapMB: Math.round((heapMax - heap0) / 1048576 * 10) / 10 };
+};
+
+/** Ausschnitt einer gerenderten Seite (für den Bericht: Lesbarkeit). */
+window.ausschnitt = async (jpegB64, rel) => {
+  const bmp = await createImageBitmap(new Blob([unb64(jpegB64)], { type: 'image/jpeg' }));
+  const sx = Math.round(bmp.width * rel.x); const sy = Math.round(bmp.height * rel.y); const sw = Math.round(bmp.width * rel.w); const sh = Math.round(bmp.height * rel.h);
+  const c = document.createElement('canvas'); c.width = sw; c.height = sh; c.getContext('2d').drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
+  return blobB64(await toBlob(c, 'image/png'));
+};
+window.bereit = true;
+</script>

@@ -74,7 +74,8 @@ for (const f of faelle) {
   const dt = (re) => { const m = f.xml ? re.exec(f.xml)?.[1] : null; return m ? `${m.slice(6, 8)}.${m.slice(4, 6)}.${m.slice(0, 4)}` : '—'; };
   const bt72 = dt(/<ram:ActualDeliverySupplyChainEvent>\s*<ram:OccurrenceDateTime>\s*<udt:DateTimeString format="102">(\d{8})</);
   const bg14 = f.xml ? (/<ram:ApplicableHeaderTradeSettlement>[\s\S]*?<ram:BillingSpecifiedPeriod>\s*<ram:StartDateTime>\s*<udt:DateTimeString format="102">(\d{8})<[\s\S]*?<ram:EndDateTime>\s*<udt:DateTimeString format="102">(\d{8})</.exec(f.xml) ?? []).slice(1).map((m) => `${m.slice(6, 8)}.${m.slice(4, 6)}.${m.slice(0, 4)}`).join('–') || '—' : '—';
-  const ok = vera && kosit && mustang && kositMeld.length === 0;
+  // Freigabe-Bedingung: 0 Fehler und 0 Warnungen bei veraPDF, KoSIT und Mustang.
+  const ok = vera && kosit && mustang && kositMeld.length === 0 && mMeld.length === 0;
   if (!ok) fehler++;
   ergebnis.push({ datei: f.pfad, belegnummer: nr, typ, bg14, bt72, kb: f.kb, verapdf: vera, kosit, kositMeldungen: kositMeld, mustang, mustangMeldungen: mMeld, mustangInfo: mNotiz });
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${basename(f.pfad).padEnd(28)} ${nr} (Typ ${typ}) · BG-14 ${bg14} · BT-72 ${bt72} · ${f.kb} KB · veraPDF ${vera ? 'bestanden' : `FEHLER ${veraZeile}`} · `

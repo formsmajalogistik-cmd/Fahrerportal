@@ -72,3 +72,18 @@ java -jar tools/erechnung/.validator/validator.jar \
 
 Bitte nur Testdateien prüfen, die das Haus nicht verlassen — die Werkzeuge
 arbeiten offline, es wird nichts hochgeladen.
+
+## Prototyp: E-Rechnung mit Anlagen in einer Datei (nicht produktiv)
+
+```
+node tools/erechnung/anlagen-prototyp.mjs
+```
+
+Erzeugt mit synthetischen Daten Testdateien für Auftraggeber (Anlagen als PDF-Seiten, als BG-24
+im XML, beides), misst Rendern/Größe/Lesbarkeit im Browser (Chromium + pdf.js) und prüft alles mit
+veraPDF, KoSIT und Mustang (0 Fehler, 0 Warnungen). Ergebnis und Bericht mit Empfehlung:
+`tools/erechnung/testdateien/` (`BERICHT.md`). Code: `src/lib/erechnung/anlagen.ts` — in der App
+nirgends angebunden.
+
+`pruefe-zugferd.mjs` wertet seit diesem Stand auch Mustang-**Warnungen** als Fehlschlag
+(Freigabe-Bedingung 0/0); Mustang-Hinweise („notice") bleiben Hinweise.

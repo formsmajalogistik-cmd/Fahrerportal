@@ -70,6 +70,10 @@ await import(await buendeln('vorlagen-anlagen.test.ts', 'vorlagen-anlagen.test.m
 // ---------------------------------------------------------------- 1f. Unterschrift verweigert
 console.log('\n1f) Unterschrift verweigert (Wert, Pflichtfeld, PDF)');
 await import(await buendeln('unterschrift.test.ts', 'unterschrift.test.mjs'));
+
+// ---------------------------------------------------------------- 1g. Prototyp E-Rechnung mit Anlagen
+console.log('\n1g) Prototyp E-Rechnung mit Anlagen (BG-24, Anlage-Seiten)');
+await import(await buendeln('anlagen.test.ts', 'anlagen.test.mjs'));
 const unitOk = !process.exitCode;
 if (nurUnit) process.exit(process.exitCode ?? 0);
 

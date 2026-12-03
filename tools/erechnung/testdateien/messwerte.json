@@ -1,0 +1,539 @@
+{
+  "erzeugt": "2026-12-03T11:43:40.612Z",
+  "quellen": {
+    "protokoll": {
+      "name": "Uebergabeprotokoll_T-2026-TEST-01.pdf",
+      "bytes": 434039,
+      "kb": 424
+    },
+    "tank": {
+      "name": "Beleg_Tankquittung_Foto.jpg",
+      "bytes": 213288,
+      "kb": 208
+    },
+    "park": {
+      "name": "Beleg_Parkhaus_Foto.jpg",
+      "bytes": 138468,
+      "kb": 135
+    },
+    "wasch": {
+      "name": "Beleg_Waesche_Scan.png",
+      "bytes": 870627,
+      "kb": 850
+    },
+    "maut": {
+      "name": "Beleg_Maut.pdf",
+      "bytes": 1610,
+      "kb": 2
+    },
+    "bahn": {
+      "name": "Beleg_Bahnfahrt.pdf",
+      "bytes": 2370,
+      "kb": 2
+    }
+  },
+  "raster": [
+    {
+      "dpi": 150,
+      "q": 0.85,
+      "quelle": "protokoll",
+      "seiten": [
+        {
+          "kb": 129,
+          "ms": 54,
+          "px": "1241×1754"
+        },
+        {
+          "kb": 93,
+          "ms": 277,
+          "px": "1241×1754"
+        }
+      ],
+      "ms": 413
+    },
+    {
+      "dpi": 150,
+      "q": 0.85,
+      "quelle": "maut",
+      "seiten": [
+        {
+          "kb": 34,
+          "ms": 16,
+          "px": "621×875"
+        }
+      ],
+      "ms": 61
+    },
+    {
+      "dpi": 150,
+      "q": 0.85,
+      "quelle": "bahn",
+      "seiten": [
+        {
+          "kb": 126,
+          "ms": 43,
+          "px": "1754×1241"
+        }
+      ],
+      "ms": 87
+    },
+    {
+      "dpi": 200,
+      "q": 0.8,
+      "quelle": "protokoll",
+      "seiten": [
+        {
+          "kb": 178,
+          "ms": 63,
+          "px": "1654×2339"
+        },
+        {
+          "kb": 123,
+          "ms": 257,
+          "px": "1654×2339"
+        }
+      ],
+      "ms": 395
+    },
+    {
+      "dpi": 200,
+      "q": 0.8,
+      "quelle": "maut",
+      "seiten": [
+        {
+          "kb": 47,
+          "ms": 27,
+          "px": "827×1166"
+        }
+      ],
+      "ms": 79
+    },
+    {
+      "dpi": 200,
+      "q": 0.8,
+      "quelle": "bahn",
+      "seiten": [
+        {
+          "kb": 176,
+          "ms": 58,
+          "px": "2339×1654"
+        }
+      ],
+      "ms": 102
+    },
+    {
+      "dpi": 200,
+      "q": 0.85,
+      "quelle": "protokoll",
+      "seiten": [
+        {
+          "kb": 196,
+          "ms": 53,
+          "px": "1654×2339"
+        },
+        {
+          "kb": 147,
+          "ms": 256,
+          "px": "1654×2339"
+        }
+      ],
+      "ms": 373
+    },
+    {
+      "dpi": 200,
+      "q": 0.85,
+      "quelle": "maut",
+      "seiten": [
+        {
+          "kb": 52,
+          "ms": 25,
+          "px": "827×1166"
+        }
+      ],
+      "ms": 78
+    },
+    {
+      "dpi": 200,
+      "q": 0.85,
+      "quelle": "bahn",
+      "seiten": [
+        {
+          "kb": 192,
+          "ms": 62,
+          "px": "2339×1654"
+        }
+      ],
+      "ms": 114
+    },
+    {
+      "dpi": 300,
+      "q": 0.85,
+      "quelle": "protokoll",
+      "seiten": [
+        {
+          "kb": 350,
+          "ms": 88,
+          "px": "2481×3508"
+        },
+        {
+          "kb": 298,
+          "ms": 298,
+          "px": "2481×3508"
+        }
+      ],
+      "ms": 460
+    },
+    {
+      "dpi": 300,
+      "q": 0.85,
+      "quelle": "maut",
+      "seiten": [
+        {
+          "kb": 93,
+          "ms": 33,
+          "px": "1241×1749"
+        }
+      ],
+      "ms": 86
+    },
+    {
+      "dpi": 300,
+      "q": 0.85,
+      "quelle": "bahn",
+      "seiten": [
+        {
+          "kb": 326,
+          "ms": 94,
+          "px": "3508×2481"
+        }
+      ],
+      "ms": 144
+    },
+    {
+      "quelle": "tank",
+      "art": "Bild → JPEG max. 2000 px, q 0,85",
+      "kb": 116,
+      "px": "1231×2000"
+    },
+    {
+      "quelle": "park",
+      "art": "Bild → JPEG max. 2000 px, q 0,85",
+      "kb": 120,
+      "px": "1600×2000"
+    },
+    {
+      "quelle": "wasch",
+      "art": "Bild → JPEG max. 2000 px, q 0,85",
+      "kb": 86,
+      "px": "1400×1700"
+    }
+  ],
+  "desktop": {
+    "zeiten": [
+      {
+        "titel": "Übergabeprotokoll",
+        "ms": 403,
+        "seiten": 2
+      },
+      {
+        "titel": "Beleg Tankquittung",
+        "ms": 70,
+        "seiten": 1
+      },
+      {
+        "titel": "Beleg Parkhaus",
+        "ms": 52,
+        "seiten": 1
+      },
+      {
+        "titel": "Beleg Fahrzeugwäsche",
+        "ms": 132,
+        "seiten": 1
+      },
+      {
+        "titel": "Beleg Maut",
+        "ms": 90,
+        "seiten": 1
+      },
+      {
+        "titel": "Beleg Bahnfahrt",
+        "ms": 99,
+        "seiten": 1
+      }
+    ],
+    "gesamtMs": 846,
+    "canvasMB": 14.8,
+    "heapMB": 16.8
+  },
+  "seitenKb": [
+    {
+      "titel": "Anlage · Übergabeprotokoll (Tour T-2026-TEST-01)",
+      "kb": 196
+    },
+    {
+      "titel": "Anlage · Übergabeprotokoll (Tour T-2026-TEST-01)",
+      "kb": 147
+    },
+    {
+      "titel": "Anlage · Beleg Tankquittung (Tour T-2026-TEST-01)",
+      "kb": 116
+    },
+    {
+      "titel": "Anlage · Beleg Parkhaus (Tour T-2026-TEST-01)",
+      "kb": 120
+    },
+    {
+      "titel": "Anlage · Beleg Fahrzeugwäsche (Tour T-2026-TEST-01)",
+      "kb": 86
+    },
+    {
+      "titel": "Anlage · Beleg Maut (Tour T-2026-TEST-01)",
+      "kb": 52
+    },
+    {
+      "titel": "Anlage · Beleg Bahnfahrt (Tour T-2026-TEST-01)",
+      "kb": 192
+    }
+  ],
+  "rechnungOhneAnlagenKb": 362,
+  "handy": [
+    {
+      "drossel": 4,
+      "gesamtMs": 1935,
+      "zeiten": [
+        {
+          "titel": "Übergabeprotokoll",
+          "ms": 790,
+          "seiten": 2
+        },
+        {
+          "titel": "Beleg Tankquittung",
+          "ms": 255,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Parkhaus",
+          "ms": 166,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Fahrzeugwäsche",
+          "ms": 364,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Maut",
+          "ms": 133,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Bahnfahrt",
+          "ms": 227,
+          "seiten": 1
+        }
+      ],
+      "canvasMB": 14.8,
+      "heapMB": 10.3
+    },
+    {
+      "drossel": 6,
+      "gesamtMs": 3026,
+      "zeiten": [
+        {
+          "titel": "Übergabeprotokoll",
+          "ms": 1318,
+          "seiten": 2
+        },
+        {
+          "titel": "Beleg Tankquittung",
+          "ms": 316,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Parkhaus",
+          "ms": 241,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Fahrzeugwäsche",
+          "ms": 582,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Maut",
+          "ms": 244,
+          "seiten": 1
+        },
+        {
+          "titel": "Beleg Bahnfahrt",
+          "ms": 325,
+          "seiten": 1
+        }
+      ],
+      "canvasMB": 14.8,
+      "heapMB": 10.2
+    }
+  ],
+  "xmlAnlagen": [
+    {
+      "datei": "Uebergabeprotokoll_T-2026-TEST-01.pdf",
+      "mime": "application/pdf",
+      "kb": 424,
+      "base64Kb": 565
+    },
+    {
+      "datei": "Beleg_Tankquittung_Foto.jpg",
+      "mime": "image/jpeg",
+      "kb": 116,
+      "base64Kb": 154
+    },
+    {
+      "datei": "Beleg_Maut.pdf",
+      "mime": "application/pdf",
+      "kb": 2,
+      "base64Kb": 2
+    },
+    {
+      "datei": "Beleg_Parkhaus_Foto.jpg",
+      "mime": "image/jpeg",
+      "kb": 120,
+      "base64Kb": 160
+    },
+    {
+      "datei": "Beleg_Waesche_Scan.png",
+      "mime": "image/png",
+      "kb": 850,
+      "base64Kb": 1134
+    },
+    {
+      "datei": "Beleg_Bahnfahrt.pdf",
+      "mime": "application/pdf",
+      "kb": 2,
+      "base64Kb": 3
+    }
+  ],
+  "buendel": {
+    "kb": 1139,
+    "seiten": 8,
+    "base64Kb": 1518
+  },
+  "dateien": {
+    "Test_ZUGFeRD_mit_Anlagen_Seiten.pdf": {
+      "kb": 1286,
+      "seiten": 8,
+      "anlagenImXml": 0
+    },
+    "Test_XRechnung_mit_Anlagen.xml": {
+      "kb": 1534,
+      "seiten": null,
+      "anlagenImXml": 1
+    },
+    "Test_ZUGFeRD_mit_Anlagen_im_XML.pdf": {
+      "kb": 1469,
+      "seiten": 1,
+      "anlagenImXml": 1
+    },
+    "Test_ZUGFeRD_mit_Anlagen_Seiten_und_XML.pdf": {
+      "kb": 2393,
+      "seiten": 8,
+      "anlagenImXml": 1
+    },
+    "Referenz_ZUGFeRD_ohne_Anlagen.pdf": {
+      "kb": 362,
+      "seiten": 1,
+      "anlagenImXml": 0
+    }
+  },
+  "gegenprobe6": {
+    "kosit": {
+      "gueltig": true,
+      "meldungen": []
+    },
+    "mustang": {
+      "gueltig": true,
+      "meldungen": [
+        "warning:CII-SR-475",
+        "warning:CII-SR-476"
+      ]
+    }
+  },
+  "mustangXml": {
+    "gueltig": true,
+    "meldungen": []
+  },
+  "kositXml": {
+    "gueltig": true,
+    "szenario": "XRechnung 3.0 (CII)",
+    "meldungen": []
+  },
+  "zugferdPruefung": [
+    {
+      "datei": "/home/user/Fahrerportal/tools/erechnung/testdateien/Test_ZUGFeRD_mit_Anlagen_Seiten.pdf",
+      "belegnummer": "TEST-ANL-2026-001",
+      "typ": "380",
+      "bg14": "03.12.2026–03.12.2026",
+      "bt72": "03.12.2026",
+      "kb": 1286,
+      "verapdf": true,
+      "kosit": true,
+      "kositMeldungen": [],
+      "mustang": true,
+      "mustangMeldungen": [],
+      "mustangInfo": [
+        "PEPPOL-EN16931-R001",
+        "BR-DE-21"
+      ]
+    },
+    {
+      "datei": "/home/user/Fahrerportal/tools/erechnung/testdateien/Test_ZUGFeRD_mit_Anlagen_im_XML.pdf",
+      "belegnummer": "TEST-ANL-2026-001",
+      "typ": "380",
+      "bg14": "03.12.2026–03.12.2026",
+      "bt72": "03.12.2026",
+      "kb": 1469,
+      "verapdf": true,
+      "kosit": true,
+      "kositMeldungen": [],
+      "mustang": true,
+      "mustangMeldungen": [],
+      "mustangInfo": [
+        "PEPPOL-EN16931-R001",
+        "BR-DE-21"
+      ]
+    },
+    {
+      "datei": "/home/user/Fahrerportal/tools/erechnung/testdateien/Test_ZUGFeRD_mit_Anlagen_Seiten_und_XML.pdf",
+      "belegnummer": "TEST-ANL-2026-001",
+      "typ": "380",
+      "bg14": "03.12.2026–03.12.2026",
+      "bt72": "03.12.2026",
+      "kb": 2393,
+      "verapdf": true,
+      "kosit": true,
+      "kositMeldungen": [],
+      "mustang": true,
+      "mustangMeldungen": [],
+      "mustangInfo": [
+        "PEPPOL-EN16931-R001",
+        "BR-DE-21"
+      ]
+    },
+    {
+      "datei": "/home/user/Fahrerportal/tools/erechnung/testdateien/Referenz_ZUGFeRD_ohne_Anlagen.pdf",
+      "belegnummer": "TEST-ANL-2026-001",
+      "typ": "380",
+      "bg14": "03.12.2026–03.12.2026",
+      "bt72": "03.12.2026",
+      "kb": 362,
+      "verapdf": true,
+      "kosit": true,
+      "kositMeldungen": [],
+      "mustang": true,
+      "mustangMeldungen": [],
+      "mustangInfo": [
+        "PEPPOL-EN16931-R001",
+        "BR-DE-21"
+      ]
+    }
+  ]
+}

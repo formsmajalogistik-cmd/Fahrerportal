@@ -36,6 +36,7 @@ supabase/.temp
 tools/erechnung/.validator
 tools/erechnung/.ausgabe
 tools/erechnung/.ausgabe-pruefung
+tools/erechnung/.ausgabe-anlagen
 tools/erechnung/offiziell
 
 # Browsertests: Screenshots und abgefangene Dateien (npm run test:e2e)
