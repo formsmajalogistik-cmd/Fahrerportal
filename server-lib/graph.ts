@@ -507,6 +507,8 @@ export interface MailListItem {
 }
 
 export interface MailDetail extends MailListItem {
+  /** Additiv: stabile Kennung über Ordnerwechsel hinweg (Belege je Tour). */
+  internetMessageId?: string | null;
   to: Array<{ name: string | null; address: string | null }>;
   cc: Array<{ name: string | null; address: string | null }>;
   bodyHtml: string;
@@ -548,6 +550,8 @@ interface RawMessage {
   flag?: { flagStatus?: string };
   inferenceClassification?: 'focused' | 'other' | string;
   conversationId?: string;
+  /** RFC-822 Message-ID — bleibt beim Verschieben gleich (anders als id). */
+  internetMessageId?: string;
 }
 
 function recipient(r: RawGraphRecipient | undefined): { name: string | null; address: string | null } {
@@ -718,7 +722,7 @@ export async function getMessage(args: {
   mailbox: string;
   messageId: string;
 }): Promise<MailDetail> {
-  const select = '$select=id,subject,from,toRecipients,ccRecipients,receivedDateTime,bodyPreview,hasAttachments,isRead,body,flag,inferenceClassification,conversationId';
+  const select = '$select=id,subject,from,toRecipients,ccRecipients,receivedDateTime,bodyPreview,hasAttachments,isRead,body,flag,inferenceClassification,conversationId,internetMessageId';
   const url = `${GRAPH}/users/${encodeURIComponent(args.mailbox)}/messages/${encodeURIComponent(args.messageId)}?${select}`;
   const resp = await graphFetch('GET', url, undefined, { Prefer: 'outlook.body-content-type="html"' });
   if (!resp.ok) {
@@ -791,10 +795,34 @@ export async function getMessage(args: {
       : m.inferenceClassification === 'other' ? 'other'
       : null,
     conversationId: m.conversationId ?? null,
+    internetMessageId: m.internetMessageId ?? null,
     bodyHtml: m.body?.content ?? '',
     bodyContentType: contentType,
     attachments,
   };
+}
+
+/**
+ * Sucht eine Nachricht über ihre internetMessageId im ganzen Postfach
+ * (alle Ordner) und darin einen Anhang nach Name (+ Größe). Für Belege,
+ * deren Mail inzwischen verschoben wurde (Graph-id ändert sich dabei).
+ */
+export async function findeAnhang(args: { mailbox: string; internetMessageId: string; name: string; size?: number | null }): Promise<{ messageId: string; attachmentId: string } | null> {
+  const filter = `internetMessageId eq '${args.internetMessageId.replace(/'/g, "''")}'`;
+  const url = `${GRAPH}/users/${encodeURIComponent(args.mailbox)}/messages?$filter=${encodeURIComponent(filter)}&$select=id&$top=5`;
+  const resp = await graphFetch('GET', url);
+  if (!resp.ok) throw new Error(`findeAnhang: ${resp.status} ${await resp.text()}`);
+  const liste = ((await resp.json()) as { value?: Array<{ id: string }> }).value ?? [];
+  for (const m of liste) {
+    const aUrl = `${GRAPH}/users/${encodeURIComponent(args.mailbox)}/messages/${encodeURIComponent(m.id)}/attachments?$select=id,name,size`;
+    const aResp = await graphFetch('GET', aUrl);
+    if (!aResp.ok) continue;
+    const anh = ((await aResp.json()) as { value?: Array<{ id: string; name: string; size?: number }> }).value ?? [];
+    const treffer = anh.find((a) => a.name === args.name && (args.size == null || !a.size || a.size === args.size))
+      ?? anh.find((a) => a.name === args.name);
+    if (treffer) return { messageId: m.id, attachmentId: treffer.id };
+  }
+  return null;
 }
 
 /** Lädt einen einzelnen Anhang als Binär (FileAttachment, decoded). */

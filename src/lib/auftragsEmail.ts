@@ -263,6 +263,8 @@ export async function buildPlatzhalter(
     kontakt_rueckfuehrung: kText.rueckfuehrung,
     kennzeichen: tour.kennzeichen?.[0] ?? '',
     kennzeichen_rueck: tour.kennzeichen?.[1] ?? '',
+    // Alle Kennzeichen der Tour (ABA/ABC: Hin, Rück), z.B. „HB-XY 55, HH-AB 1234".
+    kennzeichen_liste: [...new Set((tour.kennzeichen ?? []).map((k) => (k ?? '').trim()).filter(Boolean))].join(', '),
     fin: tour.fin ?? '',
     fin_rueck: tour.fin_rueck ?? '',
     fahrzeugmodell: tour.fahrzeugmodell ?? '',

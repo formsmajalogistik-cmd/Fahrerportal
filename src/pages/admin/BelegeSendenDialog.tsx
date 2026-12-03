@@ -1,4 +1,12 @@
-// „Belege senden" aus dem Dialog „Zusätze hinzufügen" (lib/belegeSenden).
+// „Belege senden" — aus dem Dialog „Zusätze hinzufügen", dem Tour-Detail
+// und Eingänge (lib/belegeSenden).
+//
+// Der Versand geht von der TOUR aus (Migration 124): angeboten werden alle
+// erfassten Belege der Tour — bei ABA/ABC oft aus zwei Mails (je Fahrzeug)
+// —, gruppiert nach Kennzeichen (erst Hin, dann Rück) mit Herkunft. Noch
+// nicht versendete sind vorausgewählt. Fehlen für ein Kennzeichen Belege
+// (und gibt es kein „Keine Auslagen"), erscheint ein Hinweis mit
+// „Trotzdem senden" / „Später senden" (Vermerk an der Tour).
 //
 // Vorschau der Mail (Empfänger, Betreff, Text mit den Daten dieser Tour,
 // Anhänge) — alles editierbar. Die Belege sind die Bild-/PDF-Anhänge der
@@ -12,37 +20,51 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../auth/AuthContext';
 import { useTestGuard } from '../../auth/TestModeContext';
 import { sendEmail, uploadToOneDrive } from '../../lib/onedrive';
-import { fetchAttachmentBlob, type MailDetail } from '../../lib/emails';
+import type { MailDetail } from '../../lib/emails';
 import { loadMailboxes, type MailboxConfig } from '../../lib/mailboxSettings';
 import { bodyWithSignatureHtml, signatureFromProfile } from '../../lib/emailSignature';
 import { buildPlatzhalter, resolveAuftragsText, type AuftragsTour } from '../../lib/auftragsEmail';
 import { EmailRecipientPicker, useEmailOptions } from '../../components/EmailRecipientPicker';
 import { formatDate, formatDateTime } from '../../lib/touren';
 import { mbText } from '../../lib/mailVersand';
-import { istZweiKennzeichen, kennzeichenImSlot } from '../../lib/zusatzKennzeichen';
+import { istZweiKennzeichen, kennzeichenImSlot, kzNorm } from '../../lib/zusatzKennzeichen';
+import { istKeineAuslagen } from '../../lib/zusatzArten';
 import {
-  belegQuelle, belegeVersandEintragen, istBelegAnhang, ladeBelegeEmailVorlage, ladeBelegeVersand,
-  speichereBelegeEmailVorlage, type BelegeVersand,
+  belegAnhangLaden, belegeErfassen, belegeVermerkSetzen, belegQuelle, belegQuellenVorhanden, belegSlotSetzen, belegeVersandEintragen,
+  istBelegAnhang, ladeBelegQuellen, ladeBelegeEmailVorlage, ladeBelegeVersand, speichereBelegeEmailVorlage, type BelegeVersand,
 } from '../../lib/belegeSenden';
 
 interface Props {
   tourId: string;
-  mailbox: string;
-  thread: MailDetail[];
+  /** Postfach + Konversation, wenn aus „Zusätze hinzufügen" geöffnet (sonst nur die erfassten Belege der Tour). */
+  mailbox?: string;
+  thread?: MailDetail[];
   onClose: () => void;
   onGesendet: (meldung: string) => void;
 }
 
+type Slot = 'hin' | 'rueck';
+
 interface BelegZeile {
   quelle: string;
+  /** id in tour_beleg_quellen (null = nur aus der offenen Mail, noch nicht erfasst). */
+  id: string | null;
+  mailbox: string;
   messageId: string;
   attachmentId: string;
+  internetMessageId: string | null;
   name: string;
   contentType: string;
   size: number;
-  slot: 'hin' | 'rueck';
+  slot: Slot;
   gewaehlt: boolean;
   versendet: BelegeVersand | null;
+  herkunft: string;
+}
+
+function herkunftText(datum: string | null | undefined, absender: string | null | undefined): string {
+  const teile = [datum ? `Mail vom ${formatDateTime(datum)}` : 'Mail', absender ? absender : null].filter(Boolean);
+  return teile.join(' · ');
 }
 
 type TourDaten = AuftragsTour & { auftraggeber: { name: string; email1: string | null } | null };
@@ -64,15 +86,20 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
   const [busy, setBusy] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [hinweis, setHinweis] = useState<string | null>(null);
+  const [zusaetze, setZusaetze] = useState<Array<{ kategorie: string; kennzeichen: string | null; kennzeichen_slot?: string | null }>>([]);
+  const [schema124, setSchema124] = useState(false);
 
   useEffect(() => {
     let ab = false;
     void (async () => {
-      const [tRes, mbs, vorlage, hist] = await Promise.all([
+      const [tRes, mbs, vorlage, hist, gespeichert, zRes, mitQuellen] = await Promise.all([
         supabase.from('touren').select('*, auftraggeber:auftraggeber_id (name, email1)').eq('id', tourId).single(),
         loadMailboxes(),
         ladeBelegeEmailVorlage(),
         ladeBelegeVersand(tourId),
+        ladeBelegQuellen(tourId),
+        supabase.from('tour_zusaetze').select('kategorie, kennzeichen, kennzeichen_slot').eq('tour_id', tourId),
+        belegQuellenVorhanden(),
       ]);
       if (ab) return;
       if (tRes.error || !tRes.data) { setFehler(tRes.error?.message ?? 'Tour nicht gefunden.'); return; }
@@ -85,6 +112,8 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
       });
       if (ab) return;
       setTour(t);
+      setSchema124(mitQuellen);
+      setZusaetze(((zRes.data ?? []) as Array<{ kategorie: string; kennzeichen: string | null; kennzeichen_slot?: string | null }>));
       const usable = mbs.filter((m) => m.address.trim() !== '');
       setMailboxes(usable);
       setFrom((usable.find((m) => m.key === vorlage.from) ?? usable[0])?.address ?? '');
@@ -93,25 +122,94 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
       if (t.auftraggeber?.email1) setTo([t.auftraggeber.email1]);
       const v = hist ?? [];
       setVerlauf(v);
-      const zeilen: BelegZeile[] = [];
-      for (const m of thread) {
+      const versendetFuer = (quelle: string) => v.find((x) => x.quellen.includes(quelle)) ?? null;
+      // 1) Erfasste Belege der Tour (aus allen Mails)
+      const zeilen: BelegZeile[] = gespeichert.map((q) => {
+        const versendet = versendetFuer(q.quelle);
+        return {
+          quelle: q.quelle, id: q.id, mailbox: q.mailbox, messageId: q.message_id, attachmentId: q.attachment_id, internetMessageId: q.internet_message_id,
+          name: q.name, contentType: q.content_type, size: Number(q.groesse ?? 0), slot: (q.slot ?? 'hin') as Slot,
+          gewaehlt: !versendet, versendet, herkunft: herkunftText(q.mail_datum, q.absender),
+        };
+      });
+      // 2) Anhänge der gerade offenen Mail, die (noch) nicht erfasst sind
+      for (const m of thread ?? []) {
         for (const a of m.attachments) {
           if (!istBelegAnhang(a)) continue;
           const quelle = belegQuelle(m.id, a.id);
-          const versendet = v.find((x) => x.quellen.includes(quelle)) ?? null;
-          // Standard: noch nicht versendete Belege
-          zeilen.push({ quelle, messageId: m.id, attachmentId: a.id, name: a.name, contentType: a.contentType, size: a.size, slot: 'hin', gewaehlt: !versendet, versendet });
+          const schonDa = zeilen.some((z) => z.quelle === quelle
+            || (!!m.internetMessageId && z.internetMessageId === m.internetMessageId && z.name === a.name && (!z.size || z.size === a.size)));
+          if (schonDa) continue;
+          const versendet = versendetFuer(quelle);
+          zeilen.push({
+            quelle, id: null, mailbox: mailbox ?? '', messageId: m.id, attachmentId: a.id, internetMessageId: m.internetMessageId ?? null,
+            name: a.name, contentType: a.contentType, size: a.size, slot: 'hin', gewaehlt: !versendet, versendet,
+            herkunft: herkunftText(m.receivedDateTime, m.from?.address ?? m.from?.name),
+          });
         }
       }
       setBelege(zeilen);
     })();
     return () => { ab = true; };
-  }, [tourId, thread]);
+  }, [tourId, thread, mailbox]);
 
   const zwei = istZweiKennzeichen(tour?.tourenart);
-  const gewaehlt = belege.filter((b) => b.gewaehlt);
+  // PDF und Versand: erst Hin, dann Rück (innerhalb in Mail-Reihenfolge).
+  const gewaehlt = useMemo(() => {
+    const g = belege.filter((b) => b.gewaehlt);
+    return zwei ? [...g.filter((b) => b.slot === 'hin'), ...g.filter((b) => b.slot === 'rueck')] : g;
+  }, [belege, zwei]);
   const schonVersendet = gewaehlt.filter((b) => b.versendet);
   const kzFuer = (slot: 'hin' | 'rueck') => kennzeichenImSlot(tour?.kennzeichen, slot) ?? '';
+
+  /** ABA/ABC: Kennzeichen ohne Belege und ohne „Keine Auslagen". */
+  const fehlend = useMemo(() => {
+    if (!zwei || !tour) return [] as Array<{ slot: Slot; text: string }>;
+    const out: Array<{ slot: Slot; text: string }> = [];
+    for (const slot of ['hin', 'rueck'] as const) {
+      const kz = kennzeichenImSlot(tour.kennzeichen, slot);
+      if (belege.some((x) => x.slot === slot)) continue;
+      const keine = zusaetze.some((z) => istKeineAuslagen(z.kategorie)
+        && (z.kennzeichen_slot === slot || (!!kz && kzNorm(z.kennzeichen) === kzNorm(kz))));
+      if (keine) continue;
+      out.push({ slot, text: `Für ${slot === 'hin' ? 'Hin' : 'Rück'}-Kennzeichen ${kz ?? '(noch offen)'} liegen noch keine Belege vor.` });
+    }
+    return out;
+  }, [zwei, tour, belege, zusaetze]);
+
+  /** Belege der offenen Mail für die Tour merken (damit sie später überall auftauchen). */
+  async function erfassen() {
+    if (!tour || !thread || !mailbox || !schema124) return;
+    const neu = belege.filter((b) => !b.id);
+    if (neu.length === 0) return;
+    await belegeErfassen(tour.id, mailbox, thread, null).catch((e) => console.warn('[BelegeSenden] Erfassen fehlgeschlagen', e));
+    // gewählte Plätze der neuen Zeilen übernehmen
+    const gespeichert = await ladeBelegQuellen(tour.id);
+    await Promise.all(neu.map((b) => {
+      const q = gespeichert.find((x) => x.quelle === b.quelle);
+      return q && q.slot !== b.slot ? belegSlotSetzen(q.id, b.slot).catch(() => {}) : Promise.resolve();
+    }));
+  }
+
+  async function slotAendern(b: BelegZeile, slot: Slot) {
+    setBelege((l) => l.map((x) => (x.quelle === b.quelle ? { ...x, slot } : x)));
+    if (b.id) await belegSlotSetzen(b.id, slot).catch((e) => setFehler(e instanceof Error ? e.message : 'Kennzeichen nicht gespeichert'));
+  }
+
+  async function spaeter() {
+    if (!tour) return;
+    if (guard()) return;
+    setBusy('Vermerk wird gesetzt …');
+    try {
+      await erfassen();
+      await belegeVermerkSetzen(tour.id, fehlend.map((f) => f.text).join(' ') || null);
+      onGesendet('Nicht gesendet — Vermerk „Belege noch nicht versendet" an der Tour gesetzt.');
+    } catch (e) {
+      setFehler(e instanceof Error ? e.message : 'Vermerk nicht gespeichert.');
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function belegePdf(): Promise<{ blob: Blob; anzahlBilder: number }> {
     // Einzelseiten-Layout (ein Beleg je Seite) — für Mails besser lesbar
@@ -123,7 +221,10 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
     const belegListe: import('./belege/belegPdf').EinzelBeleg[] = [];
     for (const [i, b] of gewaehlt.entries()) {
       setBusy(`Beleg ${i + 1} von ${gewaehlt.length} wird vorbereitet …`);
-      const blob = await fetchAttachmentBlob({ mailbox, messageId: b.messageId, attachmentId: b.attachmentId, disposition: 'attachment' });
+      const blob = await belegAnhangLaden({
+        id: b.id ?? '', gespeichert: !!b.id, mailbox: b.mailbox || mailbox || '', message_id: b.messageId, attachment_id: b.attachmentId,
+        internet_message_id: b.internetMessageId, name: b.name, groesse: b.size,
+      });
       const kennzeichen = kzFuer(b.slot) || null;
       if (b.contentType === 'application/pdf') {
         belegListe.push({ art: 'pdf', bytes: new Uint8Array(await blob.arrayBuffer()), kennzeichen, name: b.name });
@@ -168,6 +269,7 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
       setBusy(`Belege-PDF wird abgelegt (${mbText(blob.size)}) …`);
       await uploadToOneDrive(pfad, blob);
       setBusy('Mail wird gesendet …');
+      await erfassen();
       const result = await sendEmail({
         to, cc: cc.length > 0 ? cc : undefined, subject, body,
         bodyHtml: bodyWithSignatureHtml({ body, sig }),
@@ -252,35 +354,55 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
             <section className="space-y-2">
               <h3 className="text-sm font-semibold text-maja-navy">Belege ({gewaehlt.length} von {belege.length} ausgewählt)</h3>
               {belege.length === 0 ? (
-                <p className="text-xs text-maja-muted">Diese Mail-Konversation enthält keine Bilder oder PDFs.</p>
+                <p className="text-xs text-maja-muted">{thread ? 'Diese Mail-Konversation enthält keine Bilder oder PDFs.' : 'Für diese Tour sind noch keine Belege erfasst — Belege kommen über „Zusätze hinzufügen" aus der Mail.'}</p>
               ) : (
-                <ul className="divide-y divide-maja-navy/10 rounded-lg border border-maja-navy/10">
-                  {belege.map((b) => (
-                    <li key={b.quelle} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm" data-beleg={b.name}>
-                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                        <input type="checkbox" className="h-4 w-4" checked={b.gewaehlt}
-                               onChange={() => setBelege((l) => l.map((x) => (x.quelle === b.quelle ? { ...x, gewaehlt: !x.gewaehlt } : x)))} />
-                        <span className="truncate">{b.name}</span>
-                        <span className="shrink-0 text-xs text-maja-muted">{mbText(b.size)}</span>
-                      </label>
-                      {b.versendet && (
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:!bg-emerald-900/60 dark:!text-emerald-100"
-                              title={`versendet am ${formatDateTime(b.versendet.gesendet_am)} an ${b.versendet.an.join(', ')}`}>
-                          versendet {formatDateTime(b.versendet.gesendet_am)}
-                        </span>
-                      )}
-                      {zwei ? (
-                        <select aria-label={`Kennzeichen für ${b.name}`} className="input w-auto py-1 text-xs" value={b.slot}
-                                onChange={(e) => setBelege((l) => l.map((x) => (x.quelle === b.quelle ? { ...x, slot: e.target.value as 'hin' | 'rueck' } : x)))}>
-                          <option value="hin">{kzFuer('hin') || 'Hin (noch offen)'} (Hin)</option>
-                          <option value="rueck">{kzFuer('rueck') || 'Rück (noch offen)'} (Rück)</option>
-                        </select>
-                      ) : (
-                        <span className="rounded-full bg-maja-light px-2 py-0.5 text-[10px] font-semibold text-maja-navy">{kzFuer('hin') || 'ohne Kennzeichen'}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                <div className="space-y-2">
+                  {(zwei ? (['hin', 'rueck'] as const) : (['hin'] as const)).map((slot) => {
+                    const gruppe = zwei ? belege.filter((b) => b.slot === slot) : belege;
+                    return (
+                      <div key={slot} data-gruppe={slot}>
+                        {zwei && (
+                          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-maja-muted">
+                            {slot === 'hin' ? 'Hin' : 'Rück'} — {kzFuer(slot) || 'Kennzeichen noch offen'} ({gruppe.length})
+                          </h4>
+                        )}
+                        {gruppe.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-maja-navy/20 px-3 py-2 text-xs text-maja-muted">Keine Belege.</p>
+                        ) : (
+                          <ul className="divide-y divide-maja-navy/10 rounded-lg border border-maja-navy/10">
+                            {gruppe.map((b) => (
+                              <li key={b.quelle} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm" data-beleg={b.name}>
+                                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                  <input type="checkbox" className="h-4 w-4" checked={b.gewaehlt}
+                                         onChange={() => setBelege((l) => l.map((x) => (x.quelle === b.quelle ? { ...x, gewaehlt: !x.gewaehlt } : x)))} />
+                                  <span className="min-w-0">
+                                    <span className="block truncate">{b.name} <span className="text-xs text-maja-muted">{mbText(b.size)}</span></span>
+                                    <span className="block truncate text-[11px] text-maja-muted" data-testid="beleg-herkunft">{b.herkunft}</span>
+                                  </span>
+                                </label>
+                                {b.versendet && (
+                                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:!bg-emerald-900/60 dark:!text-emerald-100"
+                                        title={`versendet am ${formatDateTime(b.versendet.gesendet_am)} an ${b.versendet.an.join(', ')}`}>
+                                    versendet am {formatDateTime(b.versendet.gesendet_am)} an {b.versendet.an.join(', ')}
+                                  </span>
+                                )}
+                                {zwei ? (
+                                  <select aria-label={`Kennzeichen für ${b.name}`} className="input w-auto py-1 text-xs" value={b.slot}
+                                          onChange={(e) => void slotAendern(b, e.target.value as Slot)}>
+                                    <option value="hin">{kzFuer('hin') || 'Hin (noch offen)'} (Hin)</option>
+                                    <option value="rueck">{kzFuer('rueck') || 'Rück (noch offen)'} (Rück)</option>
+                                  </select>
+                                ) : (
+                                  <span className="rounded-full bg-maja-light px-2 py-0.5 text-[10px] font-semibold text-maja-navy">{kzFuer('hin') || 'ohne Kennzeichen'}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
               {schonVersendet.length > 0 && (
                 <p className="text-xs text-amber-800 dark:!text-amber-200" data-testid="belege-schon-versendet">
@@ -304,11 +426,21 @@ export function BelegeSendenDialog({ tourId, mailbox, thread, onClose, onGesende
             {hinweis && <p role="status" className="text-xs text-emerald-700 dark:!text-emerald-300">{hinweis}</p>}
             {busy && <p role="status" className="text-sm text-maja-muted">{busy}</p>}
 
+            {fehlend.length > 0 && (
+              <div role="status" className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:!bg-amber-900/30 dark:!text-amber-100" data-testid="belege-unvollstaendig">
+                {fehlend.map((f) => <p key={f.slot}>⚠ {f.text}</p>)}
+                <p className="text-xs">Trotzdem jetzt senden oder später, wenn die übrigen Belege da sind{schema124 ? ' (die Tour bekommt dann den Vermerk „Belege noch nicht versendet")' : ''}.</p>
+              </div>
+            )}
+
             <div className="flex flex-wrap justify-end gap-2">
               <button type="button" className="btn-secondary text-sm" onClick={() => void pdfAnsehen()} disabled={!!busy}>Belege-PDF ansehen</button>
               <button type="button" className="btn-secondary text-sm" onClick={onClose} disabled={!!busy}>Abbrechen</button>
+              {fehlend.length > 0 && schema124 && (
+                <button type="button" className="btn-secondary text-sm" onClick={() => void spaeter()} disabled={!!busy}>Später senden</button>
+              )}
               <button type="button" className="btn-primary text-sm" onClick={() => void senden()} disabled={!!busy}>
-                {busy ? 'Bitte warten …' : 'Belege senden'}
+                {busy ? 'Bitte warten …' : fehlend.length > 0 ? 'Trotzdem senden' : 'Belege senden'}
               </button>
             </div>
           </>

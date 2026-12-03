@@ -11,6 +11,8 @@ import { Spinner } from '../../components/Spinner';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { TfBlock } from '../../components/TfBlock';
 import { AuftragEmailDialog } from './AuftragEmailDialog';
+import { BelegeSendenDialog } from '../admin/BelegeSendenDialog';
+import { ladeBelegeVermerke, type BelegeVermerk } from '../../lib/belegeSenden';
 import { TourDokumenteSection } from '../../components/TourDokumenteSection';
 import { RouteSelectorDialog } from '../../components/RouteSelectorDialog';
 import { StationFeldsatz } from '../../components/StationFeldsatz';
@@ -378,6 +380,17 @@ export function TourDetailDialog({
   const { standorte } = useStandorte();
 
   const [tour, setTour] = useState<FullTour | null>(null);
+  // „Belege senden" direkt an der Tour + Vermerk „Belege noch nicht versendet" (Migration 124)
+  const [belegeSendenOffen, setBelegeSendenOffen] = useState(false);
+  const [belegeVermerk, setBelegeVermerk] = useState<BelegeVermerk | null>(null);
+  const [belegeMeldung, setBelegeMeldung] = useState<string | null>(null);
+  const [belegeStand, setBelegeStand] = useState(0);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let ab = false;
+    void ladeBelegeVermerke([tourId]).then((m) => { if (!ab) setBelegeVermerk(m.get(tourId) ?? null); });
+    return () => { ab = true; };
+  }, [isAdmin, tourId, belegeStand]);
   const [zusaetze, setZusaetze] = useState<TourZusatz[]>([]);
   /** Ohne „Keine Auslagen" (Migration 113) — für Zähler und Summe. */
   const abrechenbar = useMemo(() => zusaetze.filter((z) => !istKeineAuslagen(z.kategorie)), [zusaetze]);
@@ -1388,6 +1401,12 @@ export function TourDetailDialog({
             {tour.tour_id ?? '—'}
             {tour.auftraggeber ? ` · ${auftraggeberAnzeige(standorte, tour.auftraggeber_id, tour.niederlassung_id, tour.auftraggeber.name)}` : ''}
           </p>
+          {isAdmin && belegeVermerk && (
+            <span data-testid="tour-belege-offen" title={belegeVermerk.hinweis ?? undefined}
+                  className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:!bg-amber-900/60 dark:!text-amber-100">
+              <span aria-hidden="true">✉</span> Belege noch nicht versendet
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -1834,6 +1853,11 @@ export function TourDetailDialog({
                 Auftrag versendet: {formatDateTime(tour.auftrag_versendet_am)}
               </span>
             )}
+            <button type="button" className="btn-secondary" data-testid="tour-belege-senden"
+                    onClick={() => { if (!guard()) { setBelegeMeldung(null); setBelegeSendenOffen(true); } }}>
+              Belege senden
+            </button>
+            {belegeMeldung && <span role="status" className="text-xs text-maja-muted">{belegeMeldung}</span>}
           </div>
         )}
         <div className="ml-auto flex flex-wrap gap-2">
@@ -1956,6 +1980,14 @@ export function TourDetailDialog({
           busy={unlinkBusy}
           onConfirm={(reset) => void handleUnlinkProtokoll(reset)}
           onClose={() => setUnlinkOpen(null)}
+        />
+      )}
+
+      {belegeSendenOffen && tour && (
+        <BelegeSendenDialog
+          tourId={tour.id}
+          onClose={() => setBelegeSendenOffen(false)}
+          onGesendet={(m) => { setBelegeSendenOffen(false); setBelegeMeldung(m); setBelegeStand((n) => n + 1); onChanged?.(); }}
         />
       )}
 

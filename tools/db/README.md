@@ -4,7 +4,7 @@
 npm run test:db
 ```
 
-Prüft Trigger, Sperren, RLS und RPCs der Migrationen 115–123 sowie die
+Prüft Trigger, Sperren, RLS und RPCs der Migrationen 115–124 sowie die
 Daten-Skripte aus `supabase/scripts/` gegen einen
 **lokalen** PostgreSQL (≥ 15) — nie gegen die echte Datenbank:
 
@@ -24,6 +24,7 @@ Daten-Skripte aus `supabase/scripts/` gegen einen
 | `121.test.sh` | Zusätze folgen dem Kennzeichen: Slot hin/rueck/frei, Text aus der Tour, Bestand per Probelauf/Ausführen (nur Slot, Text/Rechnungen unverändert), abgerechnete Zusätze bleiben, Protokoll, „Keine Auslagen", Tour-Split + Rückgängig |
 | `122.test.sh` | Belege-Versand je Tour: Verlauf nur für Admins (Test-Konto lesend), Absender setzt der Server, kein Ändern/Löschen |
 | `123.test.sh` | E-Mail-Vorlagen: Änderungsvermerk (am/von) nur bei echter Änderung; Anlagen-PDF: Option je Auftraggeber (Standard aus), Wahl je Rechnung, Einträge unveränderlich (auch für den Server), Entwurf löschen nimmt sie mit, Rechnungen/E-Rechnungen unberührt |
+| `124.test.sh` | Belege je Tour: Erfassen nur Admin (Server setzt wer), Schlüssel/Tour unveränderlich, Platz änderbar; Vermerk „Belege noch nicht versendet“ wird beim Versand serverseitig entfernt |
 | `adressen.test.sh` | PLZ/Ort-Schreibskript: Probelauf ändert nichts, echter Lauf schreibt nur „eindeutig" und nichts Gefülltes, zweiter Lauf ohne Wirkung |
 | `117.test.sh` | ZUGFeRD-Eintrag ohne XML-Pfad, Export-Protokoll, Rechnungsnummer bei gescheitertem Erstellen (keine Lücke, keine Doppelvergabe) |
 

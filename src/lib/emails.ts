@@ -56,6 +56,8 @@ export interface MailAttachmentMeta {
 }
 
 export interface MailDetail extends MailListItem {
+  /** Stabile Kennung über Ordnerwechsel hinweg (fehlt bei älteren Servern). */
+  internetMessageId?: string | null;
   to: Array<{ name: string | null; address: string | null }>;
   cc: Array<{ name: string | null; address: string | null }>;
   bodyHtml: string;
@@ -229,6 +231,18 @@ export async function fetchAttachmentBlob(args: {
     throw new MailError(resp.status, `HTTP ${resp.status}`);
   }
   return resp.blob();
+}
+
+/** Anhang einer verschobenen Mail über die internetMessageId wiederfinden (null = nicht mehr da). */
+export async function findeVerschobenenAnhang(args: {
+  mailbox: string; internetMessageId: string; name: string; size?: number | null;
+}): Promise<{ messageId: string; attachmentId: string } | null> {
+  const params = new URLSearchParams({ action: 'anhang-finden', mailbox: args.mailbox, internetMessageId: args.internetMessageId, name: args.name });
+  if (args.size) params.set('size', String(args.size));
+  const resp = await fetchWithRetry(`/api/emails?${params.toString()}`, { headers: await authHeader(), timeoutMs: 30_000 });
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new MailError(resp.status, `HTTP ${resp.status}`);
+  return (await resp.json()) as { messageId: string; attachmentId: string };
 }
 
 export interface OutboundAttachment {

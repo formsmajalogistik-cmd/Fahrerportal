@@ -40,7 +40,10 @@ export interface VorlageDef {
  * Belege-Mail geht an den Auftraggeber: das Fahrer-Honorar ist dort kein
  * zulässiger Platzhalter (sonst wie die Auftrags-Mail).
  */
-const BELEGE_PLATZHALTER = AUFTRAGS_PLATZHALTER.filter((p) => p.token !== '{fahrer_honorar}');
+const BELEGE_PLATZHALTER = [
+  ...AUFTRAGS_PLATZHALTER.filter((p) => p.token !== '{fahrer_honorar}'),
+  { token: '{kennzeichen_liste}', label: 'Alle Kennzeichen (ABA/ABC: Hin, Rück)' },
+];
 
 export const VORLAGEN: VorlageDef[] = [
   {

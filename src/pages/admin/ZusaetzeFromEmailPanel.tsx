@@ -25,7 +25,7 @@ import { ZusatzKennzeichenFeld, ZusatzSlotHinweis } from '../../components/Zusat
 import { kennzeichenFuerSlot, mitSlot, slotAusRolle, zusatzSlotSetzen, type KzSlot } from '../../lib/zusatzKennzeichen';
 import { TourFahrzeugBearbeiten } from '../../components/TourFahrzeugBearbeiten';
 import { BelegeSendenDialog } from './BelegeSendenDialog';
-import { ladeBelegeVersand, type BelegeVersand } from '../../lib/belegeSenden';
+import { belegeErfassen, ladeBelegeVersand, type BelegeVersand } from '../../lib/belegeSenden';
 
 interface Props {
   mail: MailDetail;
@@ -254,6 +254,13 @@ export function ZusaetzeFromEmailPanel({ mail, thread, ownAddresses, mailbox, to
     setAdding(false);
     if (err) { setStatusMsg({ kind: 'err', text: err.message }); return; }
     setZusaetze((z) => [...z, data as TourZusatz]);
+    // Belege dieser Mail für die Tour merken (Migration 124) — so findet
+    // „Belege senden" sie auch aus dem Tour-Detail, Eingänge oder einer
+    // zweiten Mail (ABA/ABC: je Fahrzeug eine Mail). Platz = Kennzeichen des Zusatzes.
+    if (!keineAuslagen) {
+      void belegeErfassen(tour.id, mailbox, thread && thread.length > 0 ? thread : [mail], slot === 'hin' || slot === 'rueck' ? slot : null)
+        .catch((e) => console.warn('[Zusätze] Belege nicht erfasst', e));
+    }
     automatik.zuruecksetzen();
     setNeueKategorie('');
     setNeueAnzahl('1');

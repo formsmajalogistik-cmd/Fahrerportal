@@ -932,6 +932,27 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      // Migration 124 — nur Admin (RLS).
+      tour_beleg_quellen: {
+        Row: {
+          id: string; tour_id: string; quelle: string; mailbox: string; message_id: string; attachment_id: string;
+          internet_message_id: string | null; name: string; content_type: string; groesse: number; mail_datum: string | null;
+          absender: string | null; betreff: string | null; slot: 'hin' | 'rueck' | null; erfasst_am: string; erfasst_von: string | null;
+        };
+        Insert: {
+          tour_id: string; quelle: string; mailbox: string; message_id: string; attachment_id: string; internet_message_id?: string | null;
+          name: string; content_type: string; groesse?: number; mail_datum?: string | null; absender?: string | null; betreff?: string | null;
+          slot?: 'hin' | 'rueck' | null;
+        };
+        Update: { slot?: 'hin' | 'rueck' | null; message_id?: string; attachment_id?: string };
+        Relationships: [];
+      };
+      tour_belege_vermerk: {
+        Row: { tour_id: string; gesetzt_am: string; gesetzt_von: string | null; hinweis: string | null };
+        Insert: { tour_id: string; hinweis?: string | null };
+        Update: { hinweis?: string | null };
+        Relationships: [];
+      };
       // Migration 123 — nur Admin (RLS), unveränderlich.
       rechnung_anlagen: {
         Row: {

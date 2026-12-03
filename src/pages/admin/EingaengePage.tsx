@@ -1,3 +1,4 @@
+import { BelegeSendenDialog } from './BelegeSendenDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { displayName } from '../../lib/names';
@@ -387,6 +388,7 @@ export function EingaengePage() {
   }, []);
 
   const [belegeFuer, setBelegeFuer] = useState<Row | null>(null);
+  const [belegeSendenFuer, setBelegeSendenFuer] = useState<string | null>(null);
   const [uebertragenFuer, setUebertragenFuer] = useState<Row | null>(null);
   /** „Versionen / Wiederherstellen" (Migration 107). */
   const [versionenFuer, setVersionenFuer] = useState<Row | null>(null);
@@ -568,6 +570,7 @@ export function EingaengePage() {
               onView={() => setViewing(r.id)}
               onRegenerate={() => { void handleSeen(r); void regeneratePdfs(r); }}
               onBelege={() => { void handleSeen(r); setBelegeFuer(r); }}
+              onBelegeSenden={r.tour ? () => { void handleSeen(r); setBelegeSendenFuer(r.tour!.id); } : undefined}
               onLink={() => { void handleSeen(r); setLinking(r); }}
               onResendEmail={() => {
                 void handleSeen(r);
@@ -611,6 +614,13 @@ export function EingaengePage() {
       {/* Belege nachträglich ergänzen. Nach dem Speichern die Zeile
           frisch nachladen, damit die Ergänzt-Warnung und die nächste
           PDF-Generierung den aktuellen Stand sehen. */}
+      {belegeSendenFuer && isAdmin && (
+        <BelegeSendenDialog
+          tourId={belegeSendenFuer}
+          onClose={() => setBelegeSendenFuer(null)}
+          onGesendet={(m) => { setBelegeSendenFuer(null); setLinkToast(m); window.setTimeout(() => setLinkToast(null), 6000); }}
+        />
+      )}
       {belegeFuer && isAdmin && (
         <BelegeErgaenzenDialog
           formular={belegeFuer}
@@ -816,6 +826,8 @@ interface CardProps {
   onRegenerate: () => void;
   /** Dialog „Belege ergänzen" öffnen. */
   onBelege: () => void;
+  /** „Belege senden" für die verknüpfte Tour (alle Belege der Tour, Migration 124). */
+  onBelegeSenden?: () => void;
   onLink: () => void;
   onResendEmail: () => void;
   /** Zwischenprotokoll-Mail manuell nachholen. */
@@ -840,7 +852,7 @@ interface CardProps {
 function EingangCard({
   row, isAdmin, regenBusy,
   selectable, selected, onToggleSelected,
-  onSeen, onView, onRegenerate, onBelege, onLink, onResendEmail, onSendZwischen,
+  onSeen, onView, onRegenerate, onBelege, onBelegeSenden, onLink, onResendEmail, onSendZwischen,
   onDelete, onZwischenChanged, onUebertragen, onVersionen, onZuweisen, onOriginal, onRueckgaengig,
   pdfJob, onPdfFortsetzen,
 }: CardProps) {
@@ -1096,6 +1108,17 @@ function EingangCard({
               title="Belege nachträglich hinzufügen — z.B. per E-Mail nachgereichte"
             >
               Belege ergänzen
+            </button>
+          )}
+          {isAdmin && row.tour && onBelegeSenden && (
+            <button
+              type="button"
+              onClick={onBelegeSenden}
+              data-testid="eingang-belege-senden"
+              className="text-xs font-medium text-maja-accent hover:underline"
+              title="Alle Belege der verknüpften Tour in einer Mail an den Auftraggeber senden"
+            >
+              Belege senden
             </button>
           )}
           {isAdmin && row.status === 'submitted' && (row.template?.pdfs ?? []).some((p) => p.path) && (

@@ -34,6 +34,8 @@ const LAEUFE = [
   ['grosse-mails', 'Große E-Mails: Rückfrage, Aufteilen, Upload eigener Dateien', ['light']],
   ['belege-senden', 'Belege senden aus „Zusätze hinzufügen"', ['light']],
   ['belege-senden', 'Belege senden mobil/dunkel', ['dark', 'mobil']],
+  ['belege-gesammelt', 'Belege ABA gesammelt senden (Tour-Detail, Später senden, Badge)', ['light']],
+  ['belege-gesammelt', 'Belege ABA gesammelt mobil/dunkel', ['dark', 'mobil']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['niederlassungen', 'Niederlassungen: Verwaltung (Admin) + Auftraggeber-Konto', ['light']],

@@ -16,6 +16,8 @@
 //   markRead     POST  ?action=markRead   body: { mailbox, messageId, isRead }
 //   eingang-send POST  ?action=eingang-send body: { to[], cc?, subject, body, attachments?[{ name, contentType, onedrive_path, temp? }], manualAttachments?[{ name, contentType, content_base64 }], versand_id? }
 //   anhang-groessen POST ?action=anhang-groessen body: { paths[] } → { groessen: { [path]: bytes|null } }
+//   anhang-finden   GET  ?action=anhang-finden&mailbox&internetMessageId&name[&size] → { messageId, attachmentId }
+//                   (Beleg einer verschobenen Mail wiederfinden; 404 = nicht mehr da)
 //
 // Versand (send, reply, eingang-send) läuft über Entwurf → Anhänge →
 // Senden (server-lib/graph sendeMailUeberEntwurf): Anhänge ≥ 3 MB per
@@ -37,7 +39,7 @@ import { parseVersandBeleg, versandProtokollieren } from '../server-lib/belegVer
 import {
   deleteFile, downloadFile, forwardMail, getAttachmentBase64, getAttachmentBytes, getItemMeta, getMessage,
   listConversationMessages, listFolders, listGesendeteMails, listMessages, moveMessage, patchMessage,
-  sendeMailUeberEntwurf, sendMail, VersandFehler,
+  sendeMailUeberEntwurf, sendMail, VersandFehler, findeAnhang,
 } from '../server-lib/graph.js';
 
 interface Req {
@@ -255,6 +257,18 @@ export default async function handler(req: Req, res: Res) {
         res.setHeader('Content-Disposition', contentDisposition(disposition, name));
         if (res.send) res.send(Buffer.from(bytes));
         else res.end(Buffer.from(bytes));
+        return;
+      }
+      if (action === 'anhang-finden') {
+        const mailbox = qString(req.query?.mailbox);
+        const internetMessageId = qString(req.query?.internetMessageId);
+        const name = qString(req.query?.name);
+        const sizeRaw = qString(req.query?.size);
+        if (!mailbox || !internetMessageId || !name) throw new HttpError(400, 'mailbox, internetMessageId und name sind Pflicht');
+        await assertMailboxAllowed(token, mailbox);
+        const treffer = await findeAnhang({ mailbox, internetMessageId, name, size: sizeRaw ? Number(sizeRaw) : null });
+        if (!treffer) throw new HttpError(404, 'Mail oder Anhang nicht mehr im Postfach gefunden');
+        res.status(200).json(treffer);
         return;
       }
       // ---- inline-bytes (Aufgabe 2 — Inline-Bilder) -------------------

@@ -7,6 +7,7 @@ import {
 } from '../lib/auslagenStatus';
 import { AuslagenBadge } from '../components/auslagen/AuslagenBadge';
 import { LEERFAHRT_ENTFERNEN_FRAGE, ladeLeerfahrten, leerfahrtEntfernen, leerfahrtSetzen } from '../lib/leerfahrt';
+import { ladeBelegeVermerke, type BelegeVermerk } from '../lib/belegeSenden';
 import { istKeineAuslagen, ladeZusatzArten, standardZusatzArten, type ZusatzArten } from '../lib/zusatzArten';
 import { supabase } from '../lib/supabase';
 import {
@@ -495,6 +496,8 @@ export function TourenlistePage() {
   const [abrStand, setAbrStand] = useState<AbrechnungsStand>(() => leererStand());
   const [agFormate, setAgFormate] = useState<Map<string, AgAuslagenFormat>>(new Map());
   const [zusatzArten, setZusatzArten] = useState<ZusatzArten>(() => standardZusatzArten());
+  // „Belege noch nicht versendet" (Migration 124, nur Admin)
+  const [belegeVermerke, setBelegeVermerke] = useState<Map<string, BelegeVermerk>>(new Map());
   // Leerfahrten (Migration 114, nur Admin)
   const [leerfahrten, setLeerfahrten] = useState<Set<string>>(new Set());
   const [leerfahrtFehlt, setLeerfahrtFehlt] = useState(false);
@@ -542,12 +545,13 @@ export function TourenlistePage() {
       setRechnungByTour(map);
       const stand = leererStand();
       standAusPositionen(stand, data as never);
-      const [arten, formate, , lf, mitGrund] = await Promise.all([
+      const [arten, formate, , lf, mitGrund, vermerke] = await Promise.all([
         ladeZusatzArten(),
         ladeAgFormate(rows.map((r) => r.auftraggeber_id).filter((x): x is string => !!x)),
         ladeLetzteAuslagenRechnungen(stand),
         ladeLeerfahrten(ids),
         interneInfoVorhanden(),
+        ladeBelegeVermerke(),
       ]);
       // Gründe nur für die markierten Leerfahrten (Tooltip am Badge).
       const infos = mitGrund ? await ladeAdminInfos([...lf.map.keys()]) : new Map<string, AdminInfo>();
@@ -556,6 +560,7 @@ export function TourenlistePage() {
       setAdminInfos(infos);
       setZusatzArten(arten);
       setLeerfahrten(new Set(lf.map.keys()));
+      setBelegeVermerke(vermerke);
       setLeerfahrtFehlt(lf.fehlt);
       setAbrStand(stand);
       setAgFormate(formate);
@@ -1596,6 +1601,7 @@ export function TourenlistePage() {
               leerfahrtGrund={leerfahrtGrundText(adminInfos.get(t.id)?.leerfahrt_grund, adminInfos.get(t.id)?.leerfahrt_text)}
               onLeerfahrt={(an) => leerfahrtUmschalten(t, an)}
               geaendert={geaenderteTourIds.has(t.id)}
+              belegeOffen={isAdmin && belegeVermerke.has(t.id) ? (belegeVermerke.get(t.id)!.hinweis ?? '') : null}
             />
           ))}
         </ul>
@@ -1901,11 +1907,13 @@ interface CardProps {
   onLeerfahrt?: (an: boolean) => Promise<void>;
   /** Unquittierte Auftraggeber-Änderung an dieser Tour (Migration 079). */
   geaendert?: boolean;
+  /** „Belege noch nicht versendet" (Migration 124, nur Admin) — Tooltip = Hinweis. */
+  belegeOffen?: string | null;
 }
 function TourCard({
   tour, onOpen, onOpenProtokoll, opening, isAdmin, todayYmd, onToggleBearbeitet,
   rechnungsnummern, hinweisKeinPreis, hinweisOhneRechnung, geaendert,
-  auslagen, auslagenUngeklaertMelden, onKeineAuslagen, leerfahrt, onLeerfahrt, leerfahrtGrund,
+  auslagen, auslagenUngeklaertMelden, onKeineAuslagen, leerfahrt, onLeerfahrt, leerfahrtGrund, belegeOffen,
 }: CardProps) {
   const standorteKtx = useContext(StandorteKontext);
   const [leerfahrtBusy, setLeerfahrtBusy] = useState(false);
@@ -2159,6 +2167,15 @@ function TourCard({
                 title="Vom Auftraggeber geändert — noch nicht quittiert"
               >
                 <span aria-hidden="true">✎</span> Geändert
+              </span>
+            )}
+            {belegeOffen != null && (
+              <span
+                data-testid="badge-belege-offen"
+                className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:!bg-amber-900/60 dark:!text-amber-100"
+                title={belegeOffen || 'Belege noch nicht an den Auftraggeber versendet'}
+              >
+                <span aria-hidden="true">✉</span> Belege noch nicht versendet
               </span>
             )}
             {/* Abrechnungs-Hinweise (max. 7 Tage zurück, nur Admin). */}
