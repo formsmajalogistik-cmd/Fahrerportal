@@ -66,6 +66,10 @@ await import(await buendeln('belege.test.ts', 'belege.test.mjs'));
 // ---------------------------------------------------------------- 1e. E-Mail-Vorlagen + Anlagen-PDF
 console.log('\n1e) E-Mail-Vorlagen + Anlagen-PDF zur Rechnung');
 await import(await buendeln('vorlagen-anlagen.test.ts', 'vorlagen-anlagen.test.mjs'));
+
+// ---------------------------------------------------------------- 1f. Unterschrift verweigert
+console.log('\n1f) Unterschrift verweigert (Wert, Pflichtfeld, PDF)');
+await import(await buendeln('unterschrift.test.ts', 'unterschrift.test.mjs'));
 const unitOk = !process.exitCode;
 if (nurUnit) process.exit(process.exitCode ?? 0);
 

@@ -1,3 +1,4 @@
+import { verweigerteUnterschriften } from '../../lib/unterschrift';
 import { BelegeSendenDialog } from './BelegeSendenDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -865,6 +866,10 @@ function EingangCard({
     return belegFelder(schema).some((f) =>
       ergaenztNachVersand(belegeAusDaten(daten, f.id), row.email_versendet_am));
   }, [row.daten, row.template?.schema, row.email_versendet_am]);
+  // „Unterschrift verweigert" (lib/unterschrift) — fällt in der Liste auf.
+  const verweigert = useMemo(() => verweigerteUnterschriften(
+    (row.template?.schema as FormularTemplate['schema']) ?? null, row.daten as Record<string, unknown> | null,
+  ), [row.daten, row.template?.schema]);
   const fahrer = displayName(row.fahrer?.user ?? null) || summary.fahrername || '—';
   const tpl: FormularTemplate | null = row.template ? {
     id: row.template_id,
@@ -930,6 +935,13 @@ function EingangCard({
             {row.tour && (
               <span className="inline-flex rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">
                 Verknüpft{row.tour.tour_id ? ` · ${row.tour.tour_id}` : ''}
+              </span>
+            )}
+            {verweigert.length > 0 && (
+              <span data-testid="badge-unterschrift-verweigert"
+                    title={verweigert.map((x) => `${x.label}${x.wert.anmerkung ? ` (${x.wert.anmerkung})` : ''}`).join(', ')}
+                    className="inline-flex rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800 dark:!bg-red-900/50 dark:!text-red-100">
+                Unterschrift verweigert{verweigert.length > 1 ? ` (${verweigert.length})` : ''}
               </span>
             )}
           </div>

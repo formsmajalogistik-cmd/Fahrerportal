@@ -8,6 +8,7 @@
 // Admin die Zuordnung bestätigt — und was verloren ginge, steht vorher in
 // der Zusammenfassung.
 
+import { istVerweigert } from './unterschrift';
 import type { FieldType, FormField, FormSchema } from '../types/db';
 
 export type QuellTyp = FieldType | 'unbekannt';
@@ -101,7 +102,7 @@ export function wertAnzeige(typ: QuellTyp, v: unknown): string {
     case 'address': return adressText(v);
     case 'photo': return 'Foto';
     case 'stamp': return 'Stempel';
-    case 'signature': return 'Unterschrift';
+    case 'signature': return istVerweigert(v) ? 'Unterschrift verweigert' : 'Unterschrift';
     case 'dynamic_photos': { const n = Array.isArray(v) ? v.length : 0; return n === 1 ? '1 Foto' : `${n} Fotos`; }
     case 'damage_diagram': return diagrammPunkteText(v);
     default: return String(v);

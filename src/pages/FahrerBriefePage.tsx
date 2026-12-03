@@ -147,7 +147,7 @@ export function FahrerBriefePage() {
                       <SignatureField
                         field={UNTERSCHRIFT_FELD}
                         value={unterschrift}
-                        onChange={(v) => setUnterschrift(v)}
+                        onChange={(v) => setUnterschrift(typeof v === 'string' ? v : null)}
                         disabled={busy}
                       />
                       <p className="text-xs text-maja-muted">

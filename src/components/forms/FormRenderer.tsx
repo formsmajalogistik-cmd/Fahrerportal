@@ -371,7 +371,7 @@ function FieldSwitch({ field, value, onChange, disabled, oneDriveFolder, formula
         />
       );
     case 'signature':
-      return <SignatureField field={field} value={value} onChange={onChange} disabled={effDisabled} />;
+      return <SignatureField field={field} value={value} onChange={onChange} disabled={effDisabled} verweigernErlaubt />;
     case 'damage_diagram':
       return <DamageDiagramField field={field} value={value} onChange={onChange} disabled={effDisabled} />;
     case 'dynamic_photos':

@@ -36,6 +36,8 @@ const LAEUFE = [
   ['belege-senden', 'Belege senden mobil/dunkel', ['dark', 'mobil']],
   ['belege-gesammelt', 'Belege ABA gesammelt senden (Tour-Detail, Später senden, Badge)', ['light']],
   ['belege-gesammelt', 'Belege ABA gesammelt mobil/dunkel', ['dark', 'mobil']],
+  ['unterschrift-verweigert', 'Unterschrift verweigert (Fahrer-Formular, offline, Eingänge)', ['light']],
+  ['unterschrift-verweigert', 'Unterschrift verweigert mobil/dunkel', ['dark', 'mobil']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['niederlassungen', 'Niederlassungen: Verwaltung (Admin) + Auftraggeber-Konto', ['light']],

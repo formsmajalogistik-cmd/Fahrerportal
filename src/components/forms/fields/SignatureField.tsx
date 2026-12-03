@@ -1,54 +1,114 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { FullscreenOverlay } from '../FullscreenOverlay';
+import { ConfirmDialog } from '../../ConfirmDialog';
 import type { FormField } from '../../../types/db';
+import { istVerweigert, stempelZeit, verweigertWert, type VerweigertWert } from '../../../lib/unterschrift';
 
 interface Props {
   field: FormField;
   value: unknown;
-  onChange: (dataUrl: string | null) => void;
+  onChange: (wert: string | VerweigertWert | null) => void;
   disabled?: boolean;
+  /**
+   * „Unterschrift verweigert" anbieten (Formulare). Aus bei anderen
+   * Unterschriften (z.B. Briefe bestätigen).
+   */
+  verweigernErlaubt?: boolean;
 }
 
 const STROKE = '#0F2439';
 
-export function SignatureField({ field, value, onChange, disabled }: Props) {
-  const dataUrl = typeof value === 'string' && value.startsWith('data:image') ? value : null;
+export function SignatureField({ field, value, onChange, disabled, verweigernErlaubt = false }: Props) {
+  const verweigert = istVerweigert(value) ? value : null;
+  const dataUrl = verweigert ? verweigert.bild : (typeof value === 'string' && value.startsWith('data:image') ? value : null);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  const [frage, setFrage] = useState(false);
+  const [anmerkung, setAnmerkung] = useState('');
 
   return (
-    <div>
+    <div data-unterschrift={field.id}>
       <label className="label">
         {field.label}{field.required && <span className="text-red-600"> *</span>}
       </label>
+      {/* Vorschau IMMER auf weißem Grund (auch im Dark Mode) — Unterschrift
+          und Stempel bleiben in Originalfarbe, nichts wird invertiert. */}
       <button
         type="button"
-        onClick={() => setOverlayOpen(true)}
-        disabled={disabled}
-        className="block w-full overflow-hidden rounded-lg border border-maja-navy/20 !bg-white text-left transition hover:bg-maja-light/40 disabled:opacity-50 dark:border-slate-400"
+        onClick={() => { if (!verweigert) setOverlayOpen(true); }}
+        disabled={disabled || !!verweigert}
+        aria-label={verweigert ? `${field.label}: Unterschrift verweigert` : undefined}
+        className={`block w-full overflow-hidden rounded-lg border border-maja-navy/20 !bg-white text-left transition hover:bg-maja-light/40 dark:border-slate-400 ${
+          verweigert ? 'cursor-default disabled:opacity-100' : 'disabled:opacity-50'}`}
+        style={{ backgroundColor: '#FFFFFF' }}
       >
         {dataUrl ? (
-          <img src={dataUrl} alt={field.label} className="block max-h-32 w-full object-contain p-2" />
+          <img src={dataUrl} alt={verweigert ? 'Unterschrift verweigert' : field.label} data-testid={verweigert ? 'stempel-verweigert' : undefined}
+               className="block max-h-32 w-full object-contain p-2" />
         ) : (
           <div className="flex h-24 items-center justify-center text-sm font-medium text-maja-accent">
             Unterschrift erfassen
           </div>
         )}
       </button>
-      {dataUrl && !disabled && (
-        <div className="mt-2 flex justify-end gap-2">
-          <button type="button" className="text-sm font-medium text-red-600 hover:underline"
-                  onClick={() => onChange(null)}>
-            Zurücksetzen
-          </button>
+      {verweigert && (
+        <p className="mt-1 text-xs text-maja-muted" data-testid="verweigert-info">
+          Unterschrift verweigert · {stempelZeit(verweigert.zeitpunkt)}
+          {verweigert.anmerkung ? ` · Anmerkung: ${verweigert.anmerkung}` : ''}
+        </p>
+      )}
+      {!disabled && (dataUrl || verweigernErlaubt) && (
+        <div className="mt-2 flex flex-wrap justify-end gap-x-4 gap-y-1">
+          {verweigert ? (
+            <button type="button" className="text-sm font-medium text-maja-accent hover:underline"
+                    onClick={() => onChange(null)}>
+              Markierung entfernen
+            </button>
+          ) : (
+            <>
+              {verweigernErlaubt && (
+                <button type="button" className="text-sm font-medium text-red-800 hover:underline dark:text-red-300"
+                        onClick={() => { setAnmerkung(''); setFrage(true); }}>
+                  Unterschrift verweigert
+                </button>
+              )}
+              {dataUrl && (
+                <button type="button" className="text-sm font-medium text-red-600 hover:underline"
+                        onClick={() => onChange(null)}>
+                  Zurücksetzen
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
 
-      {overlayOpen && !disabled && (
+      {overlayOpen && !disabled && !verweigert && (
         <SignatureOverlay
           title={field.label}
           initial={dataUrl}
           onCancel={() => setOverlayOpen(false)}
           onConfirm={(url) => { onChange(url); setOverlayOpen(false); }}
+        />
+      )}
+      {frage && (
+        <ConfirmDialog
+          title="Unterschrift als verweigert markieren?"
+          confirmLabel="Als verweigert markieren"
+          message={(
+            <div className="space-y-3">
+              <p>
+                Im Feld „{field.label}" erscheint statt einer Unterschrift der Stempel „Unterschrift verweigert" mit Datum und Uhrzeit.
+                {dataUrl ? ' Die vorhandene Unterschrift wird ersetzt.' : ''} Bis zum Absenden rückgängig machbar.
+              </p>
+              <div>
+                <label htmlFor={`verw-anm-${field.id}`} className="label">Anmerkung (optional)</label>
+                <input id={`verw-anm-${field.id}`} className="input" maxLength={80} value={anmerkung}
+                       placeholder="z.B. wer verweigert hat" onChange={(e) => setAnmerkung(e.target.value)} />
+              </div>
+            </div>
+          )}
+          onClose={() => setFrage(false)}
+          onConfirm={() => { onChange(verweigertWert(anmerkung)); setFrage(false); }}
         />
       )}
     </div>

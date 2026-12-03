@@ -7,6 +7,7 @@
 // lib/formularUebertragung; geschrieben wird atomar über die RPC
 // `formular_uebertragen` (Migration 101). Das Original bleibt unverändert.
 
+import { istVerweigert, unterschriftBild } from '../../lib/unterschrift';
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { getPhotoUrl } from '../../lib/photo';
@@ -374,8 +375,8 @@ function typName(t: string): string {
 
 function WertVorschau({ q, formularId }: { q: QuellZeile; formularId: string }) {
   if (q.leer) return <span className="text-maja-muted">— leer —</span>;
-  if (q.typ === 'signature' && typeof q.wert === 'string' && q.wert.startsWith('data:image')) {
-    return <img src={q.wert} alt="Unterschrift" className="h-10 max-w-[10rem] rounded border border-maja-navy/10 bg-white object-contain" />;
+  if (q.typ === 'signature' && unterschriftBild(q.wert)) {
+    return <img src={unterschriftBild(q.wert)!} alt={istVerweigert(q.wert) ? 'Unterschrift verweigert' : 'Unterschrift'} className="h-10 max-w-[10rem] rounded border border-maja-navy/10 !bg-white object-contain" style={{ backgroundColor: '#FFFFFF' }} />;
   }
   if (q.typ === 'photo' || q.typ === 'stamp') {
     return <FotoMini foto={q.wert as PhotoValue} formularId={formularId} />;

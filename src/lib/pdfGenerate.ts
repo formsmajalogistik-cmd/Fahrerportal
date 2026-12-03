@@ -11,6 +11,7 @@ import {
 } from './fieldMapping';
 import { fetchDamageDiagramBytes } from './damageDiagramStorage';
 import { fetchPdfBytes } from './pdfStorage';
+import { unterschriftBild } from './unterschrift';
 import { entferneFormularfelder } from './pdfFormularfelder';
 import {
   deleteFromOneDrive, downloadFromOneDrive, previewOneDrivePdf, sendEmail,
@@ -727,7 +728,9 @@ export async function fillPdf(
       }
       // signature
       if (entry.type === 'signature') {
-        const dataUrl = typeof value === 'string' ? value : '';
+        // Unterschrift oder Stempel „Unterschrift verweigert" (lib/unterschrift) —
+        // beides ein PNG mit transparentem Hintergrund, gleiche Platzierung.
+        const dataUrl = unterschriftBild(value) ?? '';
         const sig = dataUrlToBytes(dataUrl);
         if (!sig) continue;
         try {
