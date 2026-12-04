@@ -130,9 +130,13 @@ export async function rechnungErstellen(
   const vp = await erechnungVorpruefung(rechnungId);
   if (vp && (vp.abbruch || hatFehler(vp.maengel))) return { art: 'blockiert', vorpruefung: vp };
 
-  // Neue Belege: Layout mit Netto/Brutto je Position (Migration 125). Ohne
-  // die Spalte bleibt es beim bisherigen Statuswechsel.
-  let { error } = await supabase.from('rechnungen').update({ status: 'offen', pdf_layout: 2 }).eq('id', rechnungId);
+  // Neue Belege: Layout mit Netto/Brutto je Position (Migration 125) — nur
+  // beim Wechsel aus dem Entwurf. Wurde die Rechnung inzwischen anderswo
+  // erstellt (gesperrt), bleibt die Änderung beim bloßen Status. Ohne die
+  // Spalte bleibt es beim bisherigen Statuswechsel.
+  const { data: jetzt } = await supabase.from('rechnungen').select('status').eq('id', rechnungId).maybeSingle();
+  const ausEntwurf = (jetzt as { status?: string } | null)?.status === 'entwurf';
+  let { error } = await supabase.from('rechnungen').update(ausEntwurf ? { status: 'offen', pdf_layout: 2 } : { status: 'offen' }).eq('id', rechnungId);
   if (error && /pdf_layout/.test(error.message)) ({ error } = await supabase.from('rechnungen').update({ status: 'offen' }).eq('id', rechnungId));
   if (error) return { art: 'fehler', meldung: error.message };
   if (!vp) return { art: 'pdf' };

@@ -159,10 +159,10 @@ await pg.goto(`${B}/einstellungen/auftraggeber`);
 await pg.getByRole('button', { name: 'Bearbeiten' }).first().click({ timeout: 20000 });
 const agBox = pg.getByTestId('ag-anlagen');
 await agBox.waitFor({ timeout: 15000 });
-pr('Auftraggeber: „Anlagen mit der Rechnung versenden" standardmäßig aus', !(await agBox.locator('input').first().isChecked()));
-await agBox.locator('input').first().check();
+pr('Auftraggeber: „Anlagen zur Rechnung" standardmäßig „Keine"', await agBox.getByLabel('Keine', { exact: true }).isChecked() && !(await agBox.getByLabel('weitere Dokumente der Tour').count()));
+await agBox.getByLabel(/^Separate PDF in derselben Mail/).check();
 const agText = await agBox.innerText();
-pr('… eingeschaltet: Auswahl Protokoll ✓, Belege ✓, weitere ✗', agText.includes('Protokoll-PDF der verknüpften Formulare') && agText.includes('Belege (Zusätze)') && agText.includes('weitere Dokumente')
+pr('… „Separate PDF": Auswahl Protokoll ✓, Belege ✓, weitere ✗', agText.includes('Protokoll-PDF der verknüpften Formulare') && agText.includes('Belege (Zusätze)') && agText.includes('weitere Dokumente')
   && await agBox.getByLabel('Protokoll-PDF der verknüpften Formulare').isChecked() && await agBox.getByLabel('Belege (Zusätze)').isChecked() && !(await agBox.getByLabel('weitere Dokumente der Tour').isChecked()), agText);
 await agBox.scrollIntoViewIfNeeded();
 await s('ag_anlagen');

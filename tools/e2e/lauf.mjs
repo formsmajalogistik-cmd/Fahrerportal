@@ -39,6 +39,7 @@ const LAEUFE = [
   ['unterschrift-verweigert', 'Unterschrift verweigert (Fahrer-Formular, offline, Eingänge)', ['light']],
   ['unterschrift-verweigert', 'Unterschrift verweigert mobil/dunkel', ['dark', 'mobil']],
   ['pdf-teile', 'Einzel-PDFs neben der Gesamt-PDF (PDFs neu erzeugen)', ['light']],
+  ['rechnung-einbetten', 'Anlagen in die Rechnungsdatei einbetten (ZUGFeRD/XRechnung/PDF, groß, Test-Export)', ['light']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['niederlassungen', 'Niederlassungen: Verwaltung (Admin) + Auftraggeber-Konto', ['light']],

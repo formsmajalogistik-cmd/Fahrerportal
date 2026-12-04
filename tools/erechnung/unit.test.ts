@@ -8,7 +8,8 @@ import { landZuIso, normLandCode, trennePlzOrt } from '../../src/lib/erechnung/s
 import { ERechnungAbbruch, TYP_CODE_KORREKTUR } from '../../src/lib/erechnung/typen';
 import { testDateiname } from '../../src/lib/erechnung';
 import { berechneSummenProUst } from '../../src/lib/rechnungsformat';
-import { generateRechnungPdf } from '../../src/pages/admin/rechnungen/rechnungPdf';
+import { BRUTTO_HINWEIS, bruttoHinweisNoetig, generateRechnungPdf, positionsBrutto } from '../../src/pages/admin/rechnungen/rechnungPdf';
+import { erkannteTeilArt, parsePdfTeile, teilDateiname } from '../../src/lib/pdfTeile';
 import { FIRMENDATEN } from '../../src/lib/firmendaten';
 import { TEST_FIRMA, testrechnungen } from './testrechnungen';
 import { bildeERechnungGutschrift } from '../../src/lib/erechnung/ausRechnung';
@@ -18,7 +19,7 @@ import { fusszeilen } from '../../src/pages/admin/rechnungen/rechnungPdf';
 import { baueCsv, baueZip, dateienVon, monatsGrenzen, sha256Hex, type ExportEintrag } from '../../src/lib/erechnung/export';
 import { srgbIccProfil, xmpPaket } from '../../src/lib/erechnung/zugferd';
 import { LIEFERDATUM_IM_KOPF } from '../../src/lib/erechnung/typen';
-import { ZUGFERD_FAELLE, erzeugeZugferdDateien } from './zugferd';
+import { ZUGFERD_BRUTTO, ZUGFERD_FAELLE, erzeugeZugferdDateien } from './zugferd';
 
 type Fall = { name: string; fn: () => void | Promise<void> };
 const faelle: Fall[] = [];
@@ -351,7 +352,7 @@ test('XMP: PDF/A-3b-Kennung, Factur-X-Erweiterung (EN 16931), Zeiten wie im Info
 test('ZUGFeRD-PDF: eingebettetes XML = erzeugtes XML, nur eingebettete Schrift, PDF/A-Bausteine vorhanden', async () => {
   const { resolve } = await import('node:path');
   const dateien = await erzeugeZugferdDateien(resolve(process.cwd()));
-  assert.equal(dateien.length, ZUGFERD_FAELLE.length);
+  assert.equal(dateien.length, ZUGFERD_FAELLE.length + ZUGFERD_BRUTTO.length);
   for (const d of dateien) {
     assert.equal(d.eingebettet, d.xml, `${d.name}: XML unverändert eingebettet`);
     const roh = new TextDecoder('latin1').decode(d.pdf);
@@ -525,6 +526,93 @@ test('Export: CSV mit Escaping, Hash-Prüfung „ok" und deutlicher Abweichung',
 
 // ---------------------------------------------------------------- Lauf
 let ok = 0; const fehler: string[] = [];
+
+// ---------------------------------------------------------------- Migration 125
+test('Einzel-PDFs: Teil-Art erkannt (Protokoll / Fotos / Belege), Dateinamen, Zuordnung robust', () => {
+  const schema = { sections: [{ id: 's', title: 'S', fields: [
+    { id: 'kennzeichen', type: 'text', label: 'Kennzeichen' }, { id: 'unterschrift', type: 'signature', label: 'Unterschrift' },
+    { id: 'foto_front', type: 'photo', label: 'Foto Front' }, { id: 'schaeden', type: 'damage_diagram', label: 'Schäden' },
+    { id: 'belege', type: 'dynamic_photos', label: 'Belege' }, { id: 'weitere_fotos', type: 'dynamic_photos', label: 'Weitere Fotos' },
+  ] }] } as never;
+  const m = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { page: 0, x: 0, y: 0 }])) as never;
+  assert.equal(erkannteTeilArt(m('kennzeichen', 'unterschrift', 'schaeden'), schema), 'protokoll', 'Text + Skizze = Protokoll');
+  assert.equal(erkannteTeilArt(m('foto_front', 'weitere_fotos'), schema), 'fotos');
+  assert.equal(erkannteTeilArt(m('belege'), schema), 'belege');
+  assert.equal(erkannteTeilArt(m(), schema), 'sonstiges');
+  assert.equal(teilDateiname('Uebergabe_HB-MU_1.pdf', 'protokoll'), 'Uebergabe_HB-MU_1_Protokoll.pdf');
+  assert.equal(teilDateiname('Uebergabe_HB-MU_1.PDF', 'belege'), 'Uebergabe_HB-MU_1_Belege.pdf');
+  assert.deepEqual(parsePdfTeile(null), []);
+  assert.deepEqual(parsePdfTeile([{ teil: 'protokoll' }, 'x', { teil: 'belege', onedrive_path: 'a/b.pdf' }]).map((x) => x.onedrive_path), ['a/b.pdf']);
+});
+
+const normT = (t: string) => t.replace(/\s+/g, ' ');
+test('Layout 2: Netto, USt %, Brutto je Position; Summen je Steuersatz wie im alten Layout; Hinweis nur wenn nötig', async () => {
+  let mitHinweis = 0; let ohneHinweis = 0;
+  for (const name of ['01_ab_tour', '03_zwei_steuersaetze', '16_lange_rechnung', '13_auslagen_inland_19']) {
+    const q = T[name].quelle;
+    const { daten } = bildeERechnung(q, { firma: TEST_FIRMA });
+    const basis = { rechnung: q.rechnung, positionen: q.positionen, auftraggeber: q.auftraggeber, firma: TEST_FIRMA, ausSnapshot: true };
+    const alt = normT(await pdfText(rechnungPdfInputAus(basis)));
+    const neu = normT(await pdfText(rechnungPdfInputAus({ ...basis, rechnung: { ...q.rechnung, pdf_layout: 2 } })));
+    assert.ok(!alt.includes('USt %') && !alt.includes(BRUTTO_HINWEIS), `${name}: altes Layout unverändert (ohne neue Spalten)`);
+    for (const h of ['Pos.', 'Bezeichnung', 'Menge', 'Einzelpreis', 'netto', 'Netto', 'USt %', 'Brutto']) assert.ok(neu.includes(h), `${name}: Spalte ${h}`);
+    for (const p of q.positionen) {
+      const satz = p.ust_satz != null ? Number(p.ust_satz) : Number(q.rechnung.ust_satz);
+      assert.ok(neu.includes(eur(positionsBrutto(Number(p.gesamtpreis), satz))), `${name}: Brutto Pos. ${p.position_nr} (${eur(positionsBrutto(Number(p.gesamtpreis), satz))})`);
+      assert.ok(neu.includes(eur(Number(p.gesamtpreis))), `${name}: Netto Pos. ${p.position_nr}`);
+    }
+    for (const n of [daten.summen.netto, daten.summen.brutto, ...daten.summen.gruppen.map((g) => g.ust)]) {
+      assert.ok(alt.includes(eur(n)) && neu.includes(eur(n)), `${name}: Summe ${eur(n)} in beiden Layouts`);
+    }
+    const noetig = bruttoHinweisNoetig(q.positionen, Number(q.rechnung.ust_satz));
+    assert.equal(neu.includes(BRUTTO_HINWEIS), noetig, `${name}: Hinweis ${noetig ? 'erwartet' : 'nicht erwartet'}`);
+    if (noetig) mitHinweis++; else ohneHinweis++;
+  }
+  assert.ok(mitHinweis > 0 && ohneHinweis > 0, 'beide Fälle (mit/ohne Hinweis) abgedeckt');
+});
+
+test('Layout 2: Hinweis-Regel — nur wenn ein Satz > 0 % mehrere Positionen hat', () => {
+  assert.equal(bruttoHinweisNoetig([{ ust_satz: 19 }], 19), false);
+  assert.equal(bruttoHinweisNoetig([{ ust_satz: 19 }, { ust_satz: 7 }, { ust_satz: 0 }, { ust_satz: 0 }], 19), false);
+  assert.equal(bruttoHinweisNoetig([{ ust_satz: null }, { ust_satz: 19 }], 19), true);
+  // Beispiel einer echten Abweichung: 3 × 0,10 netto bei 19 % → je 0,12 brutto (0,36), Summe 0,30 + 0,06 USt = 0,36 … und 3 × 0,05 → je 0,06 (0,18) vs 0,15 + 0,03 = 0,18
+  assert.equal(positionsBrutto(10.01, 19), 11.91);
+  assert.equal(positionsBrutto(0.05, 19), 0.06);
+});
+
+test('Layout 2 auch für Gutschrift/Storno; Bestand (pdf_layout NULL) bleibt alt', async () => {
+  const g = G['14_storno_381'];
+  const args = { positionen: g.positionen, auftraggeber: g.auftraggeber, firma: TEST_FIRMA, ausSnapshot: true, dokumentbezeichnung: 'Gutschrift', summenLabel: 'Gutschriftbetrag' };
+  const neu = normT(await pdfText(gutschriftPdfInputAus({ ...args, gutschrift: { ...g.gutschrift, pdf_layout: 2 } })));
+  const alt = normT(await pdfText(gutschriftPdfInputAus({ ...args, gutschrift: { ...g.gutschrift, pdf_layout: null } })));
+  assert.ok(neu.includes('USt %') && neu.includes('Brutto'), 'Storno mit neuen Spalten');
+  assert.ok(!alt.includes('USt %'), 'Bestand ohne neue Spalten');
+});
+
+test('ZUGFeRD-PDF: Brutto-Spalte nur mit Schalter (Inhalt PDF = XML); Lesekopie/PDF immer bei Layout 2', () => {
+  const q = T['03_zwei_steuersaetze'].quelle;
+  const basis = { rechnung: { ...q.rechnung, pdf_layout: 2 }, positionen: q.positionen, auftraggeber: q.auftraggeber, firma: TEST_FIRMA, ausSnapshot: true };
+  const zf = { xml: '<x/>', schriften: { regular: new Uint8Array(), bold: new Uint8Array() }, fontkit: {} as never, erstellt: new Date() };
+  assert.equal(rechnungPdfInputAus({ ...basis, zugferd: zf }).bruttoJePosition, false, 'ZUGFeRD Standard: aus');
+  assert.equal(rechnungPdfInputAus({ ...basis, zugferd: zf, bruttoImZugferd: true }).bruttoJePosition, true, 'ZUGFeRD mit Schalter: an');
+  assert.equal(rechnungPdfInputAus({ ...basis, erechnung: bildeERechnung(q, { firma: TEST_FIRMA }).daten }).bruttoJePosition, true, 'Lesekopie: an');
+  assert.equal(rechnungPdfInputAus(basis).bruttoJePosition, true, 'PDF-Rechnung: an');
+  assert.equal(rechnungPdfInputAus({ ...basis, rechnung: q.rechnung }).bruttoJePosition, false, 'Bestand: aus');
+});
+
+test('Mehrzeiliger Einleitungstext: vollständig, umgebrochen, ohne Ersatzzeichen „?"', async () => {
+  const q = T['01_ab_tour'].quelle;
+  const anrede = 'Sehr geehrte Frau Müller,\nanbei erhalten Sie die Rechnung für die Überführungen im Oktober 2026 – vielen Dank für den Auftrag und die gute Zusammenarbeit über das ganze Jahr hinweg, wir freuen uns auf die nächsten Touren.';
+  for (const layout of [null, 2]) {
+    for (const erechnung of [false, true]) {
+      const text = normT(await pdfText(rechnungPdfInputAus({ rechnung: { ...q.rechnung, anrede, pdf_layout: layout }, positionen: q.positionen, auftraggeber: q.auftraggeber,
+        firma: TEST_FIRMA, ausSnapshot: true, ...(erechnung ? { erechnung: bildeERechnung(q, { firma: TEST_FIRMA }).daten } : {}) })));
+      for (const w of ['Sehr geehrte Frau Müller,', 'anbei erhalten Sie', 'Zusammenarbeit', 'auf die nächsten Touren.']) assert.ok(text.includes(w), `Layout ${layout}/${erechnung ? 'Lesekopie' : 'PDF'}: „${w}"`);
+      assert.ok(!text.includes('?'), `Layout ${layout}/${erechnung ? 'Lesekopie' : 'PDF'}: kein Ersatzzeichen`);
+    }
+  }
+});
+
 for (const f of faelle) {
   try { await f.fn(); ok += 1; console.log(`  ok    ${f.name}`); } catch (e) {
     fehler.push(f.name); console.log(`  FAIL  ${f.name}\n        ${e instanceof Error ? e.message : String(e)}`);

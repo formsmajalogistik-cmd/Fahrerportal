@@ -2,7 +2,7 @@
 // OneDrive (Microsoft Graph) und Supabase sind durch einen fetch-Stub im
 // Speicher ersetzt — es geht nichts nach außen. Ausführen: npm run test:erechnung
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { AFRelationship, PDFDocument } from 'pdf-lib';
 import handler from '../../api/onedrive';
 
@@ -16,11 +16,13 @@ const drive = new Map<string, Uint8Array>();
 const bucket = new Map<string, Uint8Array>();
 const dokumente: Record<string, unknown>[] = [];
 const geloescht: string[] = [];
+const sessionsPuffer = new Map<string, Uint8Array>();
 const belege: Record<string, Record<string, unknown>> = {};
 const R = (id: string, nr: string, format: string, status = 'offen') => { belege[id] = { id, rechnungsnummer: nr, datum: '2026-11-05', status, erechnung_format: format }; };
 R('r1', 'Re_26/77', 'xrechnung_cii'); R('r2', 'Re_26/78', 'xrechnung_cii', 'entwurf'); R('r3', 'Re_26/79', 'pdf');
 R('r4', 'Re_26/80', 'en16931_cii'); R('r5', 'Re_26/81', 'en16931_cii'); R('r6', 'Re_26/82', 'en16931_cii');
 R('r7', 'Re_26/83', 'en16931_cii'); R('r8', 'Re_26/84', 'en16931_cii'); R('z1', 'Re_26/90', 'zugferd'); R('z2', 'Re_26/91', 'zugferd');
+R('z3', 'Re_26/92', 'zugferd'); R('r9', 'Re_26/85', 'xrechnung_cii');
 const fehler = { pdf: false, db: false, bucket: false };
 const rolle = { wert: 'admin' };
 const pfadAus = (u: URL) => decodeURIComponent(u.pathname.replace(/^.*\/drive\/root:\//, '').replace(/:\/content$/, '').replace(/:$/, ''));
@@ -31,7 +33,24 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const m = (init?.method ?? 'GET').toUpperCase();
   const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } });
   if (u.hostname === 'login.microsoftonline.com') return json({ access_token: 'tok', expires_in: 3600 });
+  if (u.hostname === 'upload.test') {
+    // Upload-Session (große Dateien): Teilstücke zusammensetzen
+    const pfad = decodeURIComponent(u.pathname.slice(1));
+    const [, von, , gesamt] = /bytes (\d+)-(\d+)\/(\d+)/.exec(new Headers(init!.headers).get('content-range')!)!.map(Number);
+    const teil = await bytesVon(init!.body);
+    const buf = sessionsPuffer.get(pfad) ?? new Uint8Array(gesamt);
+    buf.set(teil, von); sessionsPuffer.set(pfad, buf);
+    if (von + teil.length < gesamt) return json({ nextExpectedRanges: [`${von + teil.length}-`] }, 202);
+    drive.set(pfad, buf); sessionsPuffer.delete(pfad);
+    return json({ id: pfad, name: pfad.split('/').pop() }, 201);
+  }
   if (u.hostname === 'graph.microsoft.com') {
+    if (m === 'POST' && u.pathname.endsWith(':/createUploadSession')) {
+      const pfad = decodeURIComponent(u.pathname.replace(/^.*\/drive\/root:\//, '').replace(/:\/createUploadSession$/, ''));
+      const konflikt = JSON.parse(String(init!.body)).item?.['@microsoft.graph.conflictBehavior'];
+      if (konflikt === 'fail' && drive.has(pfad)) return json({ error: 'nameAlreadyExists' }, 409);
+      return json({ uploadUrl: `https://upload.test/${encodeURIComponent(pfad)}` });
+    }
     if (m === 'POST' && u.pathname.endsWith('/children')) return json({}, 201);
     const pfad = pfadAus(u);
     if (m === 'PUT') {
@@ -265,6 +284,39 @@ await pr('Anlagen-PDF: Direkt-Links + Größe für Quelldateien (nur Admin, nur 
   assert.equal((await rufe('direkt-urls', { paths: [q] })).status, 403);
   rolle.wert = 'admin';
   assert.deepEqual(geloescht, [], 'nichts gelöscht');
+});
+await pr('Große Datei (> 4 MB, eingebettete Anlagen): über Temp-Ablage _Versand/ archiviert, Temp danach gelöscht', async () => {
+  // ZUGFeRD mit ~5 MB Bündel im XML (BG-24) — zu groß für einen JSON-Request (~4,5 MB)
+  const buendel = randomBytes(5 * 1024 * 1024).toString('base64');   // zufällig = nicht komprimierbar
+  const xml = xmlText('Re_26/92', '380', `<ram:AdditionalReferencedDocument><ram:AttachmentBinaryObject mimeCode="application/pdf" filename="Anlagen_Re_26_92.pdf">${buendel}</ram:AttachmentBinaryObject></ram:AdditionalReferencedDocument>`);
+  const pdf = Buffer.from(await zugferdPdf(xml), 'base64');
+  assert.ok(pdf.length > 4.5 * 1024 * 1024);
+  const tmp = 'Maja-Logistik/_Versand/erechnung-z3-1/rechnung.pdf';
+  drive.set(tmp, new Uint8Array(pdf));
+  const vorher = geloescht.length;
+  const r = await rufe('erechnung-archivieren', { beleg: 'rechnung', id: 'z3', pdf_temp_pfad: tmp });
+  assert.equal(r.status, 200, JSON.stringify(r.out));
+  const d = dokumente.find((x) => x.rechnung_id === 'z3')!;
+  assert.equal(d.sha256_pdf, createHash('sha256').update(pdf).digest('hex'), 'archivierte Datei = hochgeladene Datei');
+  assert.equal(d.sha256_xml, createHash('sha256').update(xml).digest('hex'));
+  assert.ok(drive.has(`${A}Re_26_92.pdf`) && bucket.has('2026/Re_26_92.pdf'));
+  assert.deepEqual(geloescht.slice(vorher), [tmp], 'nur die Temp-Datei gelöscht');
+  // XRechnung: XML + Lesekopie beide über Temp-Pfade
+  const tx = 'Maja-Logistik/_Versand/erechnung-r9-1/rechnung.xml'; const tp = 'Maja-Logistik/_Versand/erechnung-r9-1/rechnung.pdf';
+  const xml9 = xmlText('Re_26/85', '380', `<x>${buendel}</x>`);
+  drive.set(tx, new Uint8Array(Buffer.from(xml9))); drive.set(tp, new Uint8Array(Buffer.from('%PDF-1.7\n' + 'z'.repeat(5_000_000))));
+  const r9 = await rufe('erechnung-archivieren', { beleg: 'rechnung', id: 'r9', xml_temp_pfad: tx, pdf_temp_pfad: tp });
+  assert.equal(r9.status, 200, JSON.stringify(r9.out));
+  assert.equal(dokumente.find((x) => x.rechnung_id === 'r9')!.sha256_xml, createHash('sha256').update(xml9).digest('hex'));
+  assert.ok(!drive.has(tx) && !drive.has(tp));
+});
+await pr('Temp-Pfad außerhalb _Versand/ oder mit .. abgelehnt (nichts geladen, nichts gelöscht)', async () => {
+  const vorher = geloescht.length;
+  for (const pfad of ['Maja-Logistik/Rechnungen/2026/Re_26_5.pdf', 'Maja-Logistik/_Versand/../Rechnungen/x.pdf', 'Anderes/_Versand/x.pdf']) {
+    assert.equal((await rufe('erechnung-archivieren', { beleg: 'rechnung', id: 'r8', pdf_temp_pfad: pfad })).status, 400, pfad);
+  }
+  assert.equal((await rufe('erechnung-archivieren', { beleg: 'rechnung', id: 'r8', xml_base64: xmlFuer('Re_26/84'), pdf_base64: PDF, xml_temp_pfad: 'Maja-Logistik/x.xml' })).status, 400);
+  assert.equal(geloescht.length, vorher);
 });
 console.log(`Server-Tests (Archiv): ${ok}/${ok + f} bestanden`);
 if (f) process.exitCode = 1;

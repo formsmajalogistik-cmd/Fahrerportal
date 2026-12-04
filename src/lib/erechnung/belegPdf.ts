@@ -117,7 +117,7 @@ export function rechnungPdfInputAus(args: Gemeinsam & {
     zugferd: e ? (args.zugferd ?? null) : null,
     absenderUnterschrift: args.bilder?.unterschrift ?? null,
     absenderStempel: args.bilder?.stempel ?? null,
-    bruttoJePosition: mitBrutto((r as { pdf_layout?: number | null }).pdf_layout, args, !!(e && args.zugferd)),
+    bruttoJePosition: mitBrutto((r as { pdf_layout?: number | null }).pdf_layout, args, !!args.zugferd),
   };
 }
 
@@ -178,6 +178,6 @@ export function gutschriftPdfInputAus(args: Gemeinsam & {
     zugferd: e ? (args.zugferd ?? null) : null,
     absenderUnterschrift: args.bilder?.unterschrift ?? null,
     absenderStempel: args.bilder?.stempel ?? null,
-    bruttoJePosition: mitBrutto((g as { pdf_layout?: number | null }).pdf_layout, args, !!(e && args.zugferd)),
+    bruttoJePosition: mitBrutto((g as { pdf_layout?: number | null }).pdf_layout, args, !!args.zugferd),
   };
 }

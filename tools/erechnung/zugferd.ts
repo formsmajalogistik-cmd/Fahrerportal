@@ -16,6 +16,8 @@ export const ZUGFERD_FAELLE = [
   '12_mehrtaegige_tour', '16_lange_rechnung', '14_storno_381', '15_teilgutschrift_381',
   '18_niederlassung_en16931',
 ];
+/** Zusätzlich mit Layout 2 (Netto + Brutto je Position, Schalter „auch im ZUGFeRD-PDF" an) — Migration 125. */
+export const ZUGFERD_BRUTTO = ['03_zwei_steuersaetze', '16_lange_rechnung', '14_storno_381'];
 
 export interface ZugferdDatei {
   name: string;
@@ -43,31 +45,34 @@ export async function erzeugeZugferdDateien(wurzel: string, mitBildern = true): 
   const erstellt = new Date('2026-11-10T10:00:00Z');
   const alle = testrechnungen();
   const out: ZugferdDatei[] = [];
-  for (const name of ZUGFERD_FAELLE) {
-    const t = alle.find((x) => x.name === name)!;
+  const liste = [...ZUGFERD_FAELLE.map((n) => ({ n, brutto: false })), ...ZUGFERD_BRUTTO.map((n) => ({ n, brutto: true }))];
+  for (const { n: basisName, brutto } of liste) {
+    const name = brutto ? `${basisName}_brutto` : basisName;
+    const t = alle.find((x) => x.name === basisName)!;
+    const layout = brutto ? { bruttoImZugferd: true } : {};
     let xml: string;
     let blob: Blob;
     if (t.gutschrift) {
       const { daten } = bildeERechnungGutschrift(t.gutschrift, { firma: TEST_FIRMA });
       xml = erzeugeCii(daten, 'en16931');
       blob = await generateRechnungPdf(gutschriftPdfInputAus({
-        gutschrift: t.gutschrift.gutschrift, positionen: t.gutschrift.positionen, auftraggeber: t.gutschrift.auftraggeber,
+        gutschrift: brutto ? { ...t.gutschrift.gutschrift, pdf_layout: 2 } : t.gutschrift.gutschrift, positionen: t.gutschrift.positionen, auftraggeber: t.gutschrift.auftraggeber,
         firma: TEST_FIRMA, ausSnapshot: true, erechnung: daten, bilder,
-        dokumentbezeichnung: 'Gutschrift', summenLabel: 'Gutschriftbetrag',
+        dokumentbezeichnung: 'Gutschrift', summenLabel: 'Gutschriftbetrag', ...layout,
         zugferd: { xml, schriften, fontkit, erstellt },
       }));
     } else {
       const { daten } = bildeERechnung(t.quelle!, { firma: TEST_FIRMA });
       xml = erzeugeCii(daten, 'en16931');
       blob = await generateRechnungPdf(rechnungPdfInputAus({
-        rechnung: t.quelle!.rechnung, positionen: t.quelle!.positionen, auftraggeber: t.quelle!.auftraggeber,
-        firma: TEST_FIRMA, ausSnapshot: true, erechnung: daten, bilder,
+        rechnung: brutto ? { ...t.quelle!.rechnung, pdf_layout: 2 } : t.quelle!.rechnung, positionen: t.quelle!.positionen, auftraggeber: t.quelle!.auftraggeber,
+        firma: TEST_FIRMA, ausSnapshot: true, erechnung: daten, bilder, ...layout,
         zugferd: { xml, schriften, fontkit, erstellt },
       }));
     }
     const pdf = new Uint8Array(await blob.arrayBuffer());
     const seiten = (new TextDecoder('latin1').decode(pdf).match(/\/Type\s*\/Page[^s]/g) ?? []).length;
-    out.push({ name, beschreibung: t.beschreibung, pdf, xml, eingebettet: await leseZugferdXml(pdf), seiten });
+    out.push({ name, beschreibung: brutto ? `${t.beschreibung} — Layout 2 (Netto/Brutto je Position)` : t.beschreibung, pdf, xml, eingebettet: await leseZugferdXml(pdf), seiten });
   }
   return out;
 }
