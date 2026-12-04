@@ -18,6 +18,8 @@ import { zugferdOption } from '../../lib/erechnung/erstellen';
 import { firmendatenFuerBeleg, type Firmendaten } from '../../lib/firmendaten';
 import { ladeAbsenderBilder } from '../../lib/absenderSignatur';
 import { generateRechnungPdf } from './rechnungen/rechnungPdf';
+import { AnlagenEinbettenDialog } from './rechnungen/AnlagenEinbettenDialog';
+import { STANDARD_GRENZE_MB, xmlMitBuendel, zugferdMitBuendelSeiten, type EinbettVorbereitung } from '../../lib/rechnungEinbetten';
 
 /** Auswahl im Test-Export; ZUGFeRD nutzt das Profil EN 16931. */
 type TestFormat = ERechnungProfil | 'zugferd';
@@ -67,6 +69,9 @@ export function ERechnungTestPage() {
   } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [erzeugt, setErzeugt] = useState(false);
+  // Anlagen einbetten (wie Auftraggeber-Option „einbetten", Migration 125) — nur Datei, nichts wird gespeichert.
+  const [einbetten, setEinbetten] = useState(false);
+  const [einbettDialog, setEinbettDialog] = useState(false);
 
   const ladeListe = useCallback(async (q: string) => {
     setLaedt(true);
@@ -106,12 +111,15 @@ export function ERechnungTestPage() {
     void Promise.resolve().then(() => pruefen(gewaehlt, profil, ableiten));
   }, [gewaehlt, profil, ableiten, pruefen]);
 
-  async function herunterladen() {
+  async function herunterladen(einbettung?: EinbettVorbereitung | null) {
     if (!ergebnis || !gewaehlt) return;
+    if (einbetten && einbettung === undefined) { setEinbettDialog(true); return; }
     setFehler(null);
     setErzeugt(true);
     try {
-      const xml = erzeugeCii(ergebnis.abbildung.daten, profil);
+      const xml = einbettung
+        ? xmlMitBuendel(erzeugeCii(ergebnis.abbildung.daten, profil), einbettung, gewaehlt.rechnungsnummer)
+        : erzeugeCii(ergebnis.abbildung.daten, profil);
       if (format === 'zugferd') {
         // Derselbe Weg wie beim Erstellen: ein PDF/A-3 mit eingebettetem XML.
         const r = ergebnis.quelle.rechnung;
@@ -119,10 +127,11 @@ export function ERechnungTestPage() {
           ladeAbsenderBilder({ mitUnterschrift: r.mit_unterschrift ?? true, mitStempel: r.mit_stempel ?? true }),
           zugferdOption('zugferd', xml),
         ]);
-        const pdf = await generateRechnungPdf(rechnungPdfInputAus({
+        let pdf = await generateRechnungPdf(rechnungPdfInputAus({
           rechnung: r, positionen: ergebnis.quelle.positionen, auftraggeber: ergebnis.quelle.auftraggeber,
           firma: ergebnis.firma, ausSnapshot: ergebnis.ausSnapshot, erechnung: ergebnis.abbildung.daten, bilder, zugferd,
         }));
+        if (einbettung) pdf = await zugferdMitBuendelSeiten(pdf, einbettung);
         speichern(pdf, testDateiname(gewaehlt.rechnungsnummer, 'pdf'));
         return;
       }
@@ -219,12 +228,27 @@ export function ERechnungTestPage() {
 
       {fehler && <div role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{fehler}</div>}
 
+      {einbettDialog && gewaehlt && (
+        <AnlagenEinbettenDialog
+          rechnung={{ id: gewaehlt.id, rechnungsnummer: gewaehlt.rechnungsnummer, format: format === 'zugferd' ? 'zugferd' : format === 'xrechnung' ? 'xrechnung_cii' : 'en16931_cii' }}
+          umfang={{ protokoll: true, belege: true, weitere: false }}
+          grenzeMb={STANDARD_GRENZE_MB}
+          anlass="test"
+          onAbbrechen={() => setEinbettDialog(false)}
+          onFertig={(v) => { setEinbettDialog(false); void herunterladen(v); }}
+        />
+      )}
+
       {gewaehlt && ergebnis && (
         <section className="card space-y-3 p-4" data-testid="ert-ergebnis">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-semibold text-maja-navy">
               {gewaehlt.rechnungsnummer} — Pflichtfeld-Prüfung ({FORMAT_NAME[format]})
             </h3>
+            <label className="flex items-center gap-2 text-sm" title="Protokoll + Belege der Touren wie bei der Auftraggeber-Option „In die Rechnungsdatei einbetten“ — es wird nichts gespeichert, gesperrt oder versendet">
+              <input type="checkbox" className="h-4 w-4" checked={einbetten} onChange={(e) => setEinbetten(e.target.checked)} data-testid="ert-einbetten" />
+              Anlagen einbetten
+            </label>
             <button type="button" className="btn-primary" disabled={!!abbruch || erzeugt} onClick={() => void herunterladen()}>
               {erzeugt ? 'Erzeuge …' : format === 'zugferd' ? 'ZUGFeRD-PDF herunterladen (_TEST)' : 'XML herunterladen (_TEST)'}
             </button>

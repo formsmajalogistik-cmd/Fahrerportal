@@ -58,6 +58,8 @@ export function FirmendatenPage() {
   const [gespeichert, setGespeichert] = useState<Firmendaten | null>(null);
   const [ziel, setZiel] = useState('');
   const [zielGespeichert, setZielGespeichert] = useState('');
+  const [bruttoZugferd, setBruttoZugferd] = useState(false);
+  const [bruttoZugferdGespeichert, setBruttoZugferdGespeichert] = useState(false);
   const [busy, setBusy] = useState(false);
   const [meldung, setMeldung] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -67,13 +69,14 @@ export function FirmendatenPage() {
       if (!aktiv) return;
       setWert(f); setGespeichert(f);
       setZiel(String(e.standard_zahlungsziel_tage)); setZielGespeichert(String(e.standard_zahlungsziel_tage));
+      setBruttoZugferd(!!e.brutto_je_position_zugferd); setBruttoZugferdGespeichert(!!e.brutto_je_position_zugferd);
     });
     return () => { aktiv = false; };
   }, []);
 
   if (!wert) return <Spinner />;
   const fehler = pruefeFirmendaten(wert);
-  const geaendert = JSON.stringify(wert) !== JSON.stringify(gespeichert) || ziel.trim() !== zielGespeichert;
+  const geaendert = JSON.stringify(wert) !== JSON.stringify(gespeichert) || ziel.trim() !== zielGespeichert || bruttoZugferd !== bruttoZugferdGespeichert;
   const zielOk = /^\d{1,3}$/.test(ziel.trim()) && Number(ziel) <= 365;
 
   async function speichern() {
@@ -82,9 +85,9 @@ export function FirmendatenPage() {
     setBusy(true); setMeldung(null);
     try {
       await speichereFirmendaten(wert);
-      if (ziel.trim() !== zielGespeichert) {
-        await speichereRechnungEinstellungen({ standard_zahlungsziel_tage: Number(ziel) });
-        setZielGespeichert(ziel.trim());
+      if (ziel.trim() !== zielGespeichert || bruttoZugferd !== bruttoZugferdGespeichert) {
+        await speichereRechnungEinstellungen({ standard_zahlungsziel_tage: Number(ziel), brutto_je_position_zugferd: bruttoZugferd });
+        setZielGespeichert(ziel.trim()); setBruttoZugferdGespeichert(bruttoZugferd);
       }
       setGespeichert(wert);
       setMeldung({ ok: true, text: 'Gespeichert. Gilt für künftig erstellte Rechnungen und Gutschriften.' });
@@ -148,6 +151,24 @@ export function FirmendatenPage() {
         <p className={`text-xs ${zielOk ? 'text-maja-muted' : 'text-red-700'}`}>
           {zielOk ? 'Gilt für manuelle Rechnungen ohne eigenes Zahlungsziel.' : 'Bitte ganze Tage zwischen 0 und 365 angeben.'}
         </p>
+      </section>
+
+      <section className="card space-y-2 p-4" data-testid="brutto-je-position">
+        <h3 className="text-sm font-semibold text-maja-navy">Netto und Brutto je Position</h3>
+        <p className="text-xs text-maja-muted">
+          Neu erstellte Rechnungen und Gutschriften zeigen je Position Netto und Brutto (bestehende Belege bleiben im bisherigen Layout).
+          Maßgeblich bleiben die Summen je Steuersatz.
+        </p>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={bruttoZugferd} onChange={(e) => setBruttoZugferd(e.target.checked)} />
+          <span>
+            Auch im ZUGFeRD-PDF anzeigen
+            <span className="block text-xs text-maja-muted">
+              Standard aus: Beim ZUGFeRD-PDF soll alles Sichtbare auch im XML stehen („Alternative"); Brutto je Position gibt es im XML nicht.
+              PDF-Rechnungen und die Lesekopie zur XRechnung zeigen die Spalte immer.
+            </span>
+          </span>
+        </label>
       </section>
 
       {fehler.length > 0 && (

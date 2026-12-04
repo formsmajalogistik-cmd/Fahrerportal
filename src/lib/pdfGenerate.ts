@@ -13,6 +13,7 @@ import { fetchDamageDiagramBytes } from './damageDiagramStorage';
 import { fetchPdfBytes } from './pdfStorage';
 import { unterschriftBild } from './unterschrift';
 import { entferneFormularfelder } from './pdfFormularfelder';
+import { ABGELEGTE_TEIL_ARTEN, pdfTeilArt, sha256Hex, teilDateiname, type PdfTeilEintrag } from './pdfTeile';
 import {
   deleteFromOneDrive, downloadFromOneDrive, previewOneDrivePdf, sendEmail,
   triggerOneDriveDownload, uploadToOneDrive,
@@ -990,6 +991,50 @@ export async function fuehrePdfsZusammen(teile: Uint8Array[]): Promise<Uint8Arra
   return await merged.save();
 }
 
+/**
+ * Einzel-PDFs neben der Gesamt-PDF ablegen (Migration 125). Teile gleicher
+ * Art (z.B. zwei Protokoll-Vorlagen) werden in Vorlagen-Reihenfolge zu EINER
+ * Datei zusammengeführt (Formularfelder entfernt). Abgelegt werden nur die
+ * Arten aus ABGELEGTE_TEIL_ARTEN (Protokoll, Belege) — Fahrzeugfotos stecken
+ * nur in der Gesamt-PDF.
+ */
+export async function teileNebenGesamtAblegen(args: {
+  template: FormularTemplate;
+  folder: string;
+  gesamtFilename: string;
+  teile: Array<{ tplPdf: TemplatePdf; bytes: Uint8Array }>;
+  hochladen: (pfad: string, bytes: Uint8Array) => Promise<void>;
+}): Promise<PdfTeilEintrag[]> {
+  const out: PdfTeilEintrag[] = [];
+  for (const art of ABGELEGTE_TEIL_ARTEN) {
+    const gleich = args.teile.filter((t) => pdfTeilArt(t.tplPdf, args.template.schema) === art);
+    if (gleich.length === 0) continue;
+    const bytes = await fuehrePdfsZusammen(gleich.map((t) => t.bytes));
+    const filename = teilDateiname(args.gesamtFilename, art);
+    const onedrive_path = pathForPdf(args.folder, filename);
+    await args.hochladen(onedrive_path, bytes);
+    out.push({ teil: art, pdf_ids: gleich.map((t) => t.tplPdf.id), filename, onedrive_path, sha256: await sha256Hex(bytes), bytes: bytes.length, erzeugt_am: new Date().toISOString() });
+  }
+  return out;
+}
+
+/** Zuordnung für Formulare OHNE Zusammenführen: die Teile liegen schon einzeln. */
+export async function teileEinzelnZuordnen(
+  template: FormularTemplate, teile: Array<{ tplPdf: TemplatePdf; bytes: Uint8Array; filename: string; onedrive_path: string }>,
+): Promise<PdfTeilEintrag[]> {
+  return Promise.all(teile.map(async (t) => ({
+    teil: pdfTeilArt(t.tplPdf, template.schema), pdf_ids: [t.tplPdf.id], filename: t.filename, onedrive_path: t.onedrive_path,
+    sha256: await sha256Hex(t.bytes), bytes: t.bytes.length, erzeugt_am: new Date().toISOString(),
+  })));
+}
+
+/** pdf_teile speichern — ohne Migration 125 still übergangen (Spalte fehlt). */
+export async function pdfTeileSpeichern(formularId: string, teile: PdfTeilEintrag[]): Promise<void> {
+  const { error } = await supabase.from('ausgefuellte_formulare')
+    .update({ pdf_teile: teile as unknown as Json } as never).eq('id', formularId);
+  if (error && !/pdf_teile/.test(error.message)) console.warn('[pdfTeile] nicht gespeichert', error.message);
+}
+
 export async function generateAndUploadFormPdfs(
   template: FormularTemplate,
   formular: AusgefuelltesFormular,
@@ -1015,6 +1060,8 @@ export async function generateAndUploadFormPdfs(
   console.info(`[generateAndUploadFormPdfs] ${vorgeladen} Bild(er) vorgeladen`);
   const generated: GeneratedPdf[] = [];
   const mergeParts: Array<{ tplPdf: TemplatePdf; bytes: Uint8Array }> = [];
+  const einzelTeile: Array<{ tplPdf: TemplatePdf; bytes: Uint8Array; filename: string; onedrive_path: string }> = [];
+  let pdfTeile: PdfTeilEintrag[] | null = null;
   for (const teil of plan) {
     const tplPdf = teil.pdf;
     if (teil.status === 'uebersprungen') {
@@ -1039,6 +1086,7 @@ export async function generateAndUploadFormPdfs(
     }
     console.info(`[generateAndUploadFormPdfs]   – ${tplPdf.id}: OK → ${filename} (${blob.size} bytes)`);
     generated.push({ pdf: tplPdf, filename, onedrive_path });
+    einzelTeile.push({ tplPdf, bytes: out, filename, onedrive_path });
   }
 
   if (mergeMode && mergeParts.length > 0) {
@@ -1050,11 +1098,22 @@ export async function generateAndUploadFormPdfs(
       await uploadToOneDrive(onedrive_path, blob);
       generated.push({ pdf: gesamtPdfEintrag(first), filename, onedrive_path });
       console.info(`[generateAndUploadFormPdfs] Merge OK: ${mergeParts.length} Teil-PDFs → ${filename} (${blob.size} bytes)`);
+      try {
+        pdfTeile = await teileNebenGesamtAblegen({
+          template, folder, gesamtFilename: filename, teile: mergeParts,
+          hochladen: async (pfad, bytes) => { await uploadToOneDrive(pfad, new Blob([bytes as unknown as ArrayBuffer], { type: 'application/pdf' })); },
+        });
+      } catch (err) {
+        console.error('[generateAndUploadFormPdfs] Einzelteile nicht abgelegt', err);
+      }
     } catch (err) {
       console.error('[generateAndUploadFormPdfs] Merge fehlgeschlagen', err);
     }
   }
   console.info(`[generateAndUploadFormPdfs] fertig: ${generated.length} Ausgabe-PDF(s) erzeugt`);
+
+  if (!mergeMode) pdfTeile = await teileEinzelnZuordnen(template, einzelTeile);
+  if (pdfTeile && !pdfIds) await pdfTeileSpeichern(formular.id, pdfTeile);
 
   // Persistiere die Liste der TATSÄCHLICH erzeugten PDFs auf dem
   // Eingang. Übersprungene Bild-only-Vorlagen kommen damit gar nicht

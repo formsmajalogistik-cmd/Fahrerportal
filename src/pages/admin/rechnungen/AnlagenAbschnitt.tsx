@@ -33,7 +33,10 @@ export function AnlagenAbschnitt({
 }) {
   const [busy, setBusy] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
-  const aktuell = status.versionen[0] ?? null;
+  const einbetten = status.modus === 'einbetten';
+  const eingebettet = status.versionen.find((v) => v.art === 'eingebettet') ?? null;
+  const separate = status.versionen.filter((v) => v.art !== 'eingebettet');
+  const aktuell = separate[0] ?? null;
   const istKorrektur = rechnung.status === 'storniert';
 
   async function wahl(senden: boolean) {
@@ -49,18 +52,36 @@ export function AnlagenAbschnitt({
     <section className="card space-y-2 p-5" data-testid="anlagen-abschnitt">
       <h2 className="text-base font-semibold text-maja-navy">Anlagen (Protokoll + Belege)</h2>
       <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={status.aktiv} disabled={busy || istKorrektur}
+        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={status.aktiv} disabled={busy || istKorrektur || (einbetten && rechnung.status !== 'entwurf')}
                onChange={(e) => void wahl(e.target.checked)} data-testid="anlagen-wahl" />
         <span>
-          Anlagen als separate PDF mit dieser Rechnung versenden
+          {einbetten ? 'Anlagen in die Rechnungsdatei einbetten' : 'Anlagen als separate PDF mit dieser Rechnung versenden'}
           <span className="block text-xs text-maja-muted">
-            Einstellung des Auftraggebers: {status.agAktiv ? 'an' : 'aus'}
+            Einstellung des Auftraggebers: {status.modus === 'einbetten' ? 'einbetten' : status.modus === 'separat' ? 'separate PDF' : 'keine'}
             {status.wahl !== null ? ' · für diese Rechnung abweichend gewählt' : ''}
             {' · '}Umfang: {[status.umfang.protokoll && 'Protokoll', status.umfang.belege && 'Belege', status.umfang.weitere && 'weitere Dokumente'].filter(Boolean).join(', ') || '—'}
           </span>
         </span>
       </label>
-      {(status.aktiv || aktuell) && (
+      {status.wirksam === 'einbetten' && (
+        <div className="space-y-1 text-sm" data-testid="anlagen-eingebettet">
+          {eingebettet ? (
+            <p>
+              <span className="font-medium text-maja-ink">In der Rechnungsdatei:</span> {anlagenKurztext(eingebettet)}
+              {' · '}<button type="button" className="text-maja-navy underline" onClick={() => void anlagenAnsehen(eingebettet)}>Anlagen-PDF ansehen</button>
+            </p>
+          ) : (
+            <p className="text-maja-muted">
+              Wird beim Erstellen geprüft und eingebettet — ZUGFeRD: als Seiten nach der Rechnung und im XML (BG-24);
+              XRechnung: im XML, die Lesekopie mit Anlage-Seiten; PDF: als Seiten. Danach ist eine E-Rechnung gesperrt.
+            </p>
+          )}
+          {eingebettet && eingebettet.ausgelassen.length > 0 && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">Bewusst ohne: {eingebettet.ausgelassen.map((a) => a.text).join(' ')}</p>
+          )}
+        </div>
+      )}
+      {(status.wirksam === 'separat' || aktuell) && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-testid="anlagen-stand">
           <span className="font-medium text-maja-ink">Anlagen-PDF:</span>
           {aktuell ? (
@@ -84,11 +105,11 @@ export function AnlagenAbschnitt({
       {aktuell && aktuell.ausgelassen.length > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-300">Bewusst ohne: {aktuell.ausgelassen.map((a) => a.text).join(' ')}</p>
       )}
-      {status.versionen.length > 1 && (
+      {separate.length > 1 && (
         <details className="text-xs text-maja-muted">
-          <summary className="cursor-pointer">Frühere Fassungen ({status.versionen.length - 1})</summary>
+          <summary className="cursor-pointer">Frühere Fassungen ({separate.length - 1})</summary>
           <ul className="mt-1 space-y-0.5">
-            {status.versionen.slice(1).map((v) => (
+            {separate.slice(1).map((v) => (
               <li key={v.id}>v{v.version} · {formatDateTime(v.erzeugt_am)} · {anlagenKurztext(v)} · <button type="button" className="underline" onClick={() => void anlagenAnsehen(v)}>ansehen</button></li>
             ))}
           </ul>

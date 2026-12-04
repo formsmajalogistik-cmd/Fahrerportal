@@ -21,6 +21,8 @@ import { PositionsTable } from './PositionsTable';
 import { AddTourPositionDialog } from './AddTourPositionDialog';
 import { RechnungEmailDialog } from './RechnungEmailDialog';
 import { AnlagenAbschnitt, AnlagenErzeugenDialog } from './AnlagenAbschnitt';
+import { AnlagenEinbettenDialog, type EinbettAnlass } from './AnlagenEinbettenDialog';
+import { einbettungFesthalten, groessenText, pdfMitBuendelSeiten, type EinbettVorbereitung, type RechnungsFormat } from '../../../lib/rechnungEinbetten';
 import { useRechnungAnlagen } from './useRechnungAnlagen';
 import type { AnlagenVersion } from '../../../lib/rechnungAnlagen';
 import { auftraggeberAnzeige, standortTeil } from '../../../lib/niederlassungen';
@@ -182,6 +184,9 @@ export function RechnungDetailPage() {
   // E-Mail-Versand (Aufgabe 3)
   const [emailOpen, setEmailOpen] = useState(false);
   const anlagen = useRechnungAnlagen(rechnung ? { id: rechnung.id, auftraggeber_id: rechnung.auftraggeber_id } : null);
+  const separateVersion = anlagen.status?.versionen.find((v) => v.art !== 'eingebettet') ?? null;
+  /** Anlagen einbetten (Migration 125): Prüfung + Vorbereitung vor Erstellen / PDF / Nachholen. */
+  const [einbettDialog, setEinbettDialog] = useState<null | { anlass: EinbettAnlass; format: RechnungsFormat; weiter: (v: EinbettVorbereitung | null) => void }>(null);
   /** Gerade erzeugte Fassung — gilt sofort, auch bevor der Status neu geladen ist. */
   const [frischeAnlagen, setFrischeAnlagen] = useState<AnlagenVersion | null>(null);
   /** Anlagen-PDF erzeugen (mit Prüfung) — beim Erstellen, spätestens beim Versand, oder von Hand. */
@@ -314,11 +319,11 @@ export function RechnungDetailPage() {
   }
 
   /** „Rechnung erstellen": bei E-Rechnungs-Empfängern mit Erzeugung + Archiv. */
-  async function erstellen(): Promise<boolean> {
+  async function erstellen(einbettung?: EinbettVorbereitung | null): Promise<boolean> {
     if (!rechnung) return false;
     setStatusBusy(true);
     setError(null);
-    const res = await rechnungErstellen(rechnung.id);
+    const res = await rechnungErstellen(rechnung.id, { einbettung: einbettung ?? null });
     setStatusBusy(false);
     if (res.art === 'blockiert') {
       setVorpruefung(res.vorpruefung);
@@ -327,7 +332,10 @@ export function RechnungDetailPage() {
       return false;
     }
     if (res.art === 'erechnung') {
-      setHinweis(`E-Rechnung erzeugt und archiviert: ${res.dokument.xml_pfad ?? res.dokument.pdf_pfad} (SHA-256 ${(res.dokument.xml_pfad ? res.dokument.sha256_xml : res.dokument.sha256_pdf).slice(0, 12)}…).${res.dokument.protokoll ? ` Vermerk: ${res.dokument.protokoll}.` : ''}`);
+      setHinweis(`E-Rechnung erzeugt und archiviert: ${res.dokument.xml_pfad ?? res.dokument.pdf_pfad} (SHA-256 ${(res.dokument.xml_pfad ? res.dokument.sha256_xml : res.dokument.sha256_pdf).slice(0, 12)}…).${res.dokument.protokoll ? ` Vermerk: ${res.dokument.protokoll}.` : ''}`
+        + (einbettung ? ` Anlagen eingebettet: ${einbettung.dokumente} Dokumente (${groessenText(res.dokument.pdf_bytes ?? einbettung.geschaetztBytes)}).` : '')
+        + (res.hinweis ? ` ${res.hinweis}` : ''));
+      anlagen.neuLaden();
     }
     await load();
     // load() leert die Fehlermeldung — erst danach setzen, sonst wäre sie nie sichtbar.
@@ -336,12 +344,17 @@ export function RechnungDetailPage() {
   }
 
   /** Nachholen: Rechnung ist erstellt, aber die E-Rechnung wurde (noch) nicht archiviert. */
-  async function erechnungNachholen() {
+  async function erechnungNachholen(einbettung?: EinbettVorbereitung | null) {
     if (!rechnung) return;
+    if (einbettung === undefined && anlagen.status?.wirksam === 'einbetten') {
+      setEinbettDialog({ anlass: 'nachholen', format: (rechnung.erechnung_format ?? 'pdf') as RechnungsFormat, weiter: (v) => void erechnungNachholen(v) });
+      return;
+    }
     setKorrekturBusy(true);
     setError(null);
     try {
-      const { dokument } = await rechnungERechnungErzeugen(rechnung.id);
+      const { dokument } = await rechnungERechnungErzeugen(rechnung.id, { einbettung: einbettung ?? null });
+      anlagen.neuLaden();
       setHinweis(`E-Rechnung erzeugt und archiviert: ${dokument.xml_pfad ?? dokument.pdf_pfad}.`);
       await load();
     } catch (e) {
@@ -581,7 +594,7 @@ export function RechnungDetailPage() {
    */
   function mitAnlagen(anlass: 'erstellen' | 'versenden', weiter: () => void, vorher?: () => Promise<boolean>) {
     const st = anlagen.status;
-    const braucht = !!st?.aktiv && rechnung?.status !== 'storniert' && (anlass === 'erstellen' || !(st.versionen[0] ?? frischeAnlagen));
+    const braucht = st?.wirksam === 'separat' && rechnung?.status !== 'storniert' && (anlass === 'erstellen' || !(separateVersion ?? frischeAnlagen));
     if (!braucht) {
       void (async () => { if (vorher && !(await vorher())) return; weiter(); })();
       return;
@@ -742,8 +755,13 @@ export function RechnungDetailPage() {
    * "/" in der Rechnungsnummer wird durch "_" ersetzt, damit der
    * Dateiname keine Pfad-Trenner enthält.
    */
-  async function generierePdf() {
+  async function generierePdf(einbettung?: EinbettVorbereitung | null) {
     if (!rechnung) return;
+    // PDF-Empfänger mit „einbetten": Anlagen-Seiten an die Rechnungs-PDF (nach Prüfung).
+    if (einbettung === undefined && anlagen.status?.wirksam === 'einbetten' && !profilFuerFormat(rechnung.erechnung_format) && rechnung.status !== 'storniert') {
+      setEinbettDialog({ anlass: 'pdf', format: 'pdf', weiter: (v) => void generierePdf(v) });
+      return;
+    }
     // Ungespeicherte Änderungen würden in der PDF fehlen (die Generierung
     // liest frisch aus der DB) — erst speichern lassen.
     if (editingKopf || editingPos) {
@@ -790,10 +808,11 @@ export function RechnungDetailPage() {
         mitUnterschrift: fresh.mit_unterschrift ?? true,
         mitStempel: fresh.mit_stempel ?? true,
       });
-      const blob = await generateRechnungPdf(rechnungPdfInputAus({
+      let blob = await generateRechnungPdf(rechnungPdfInputAus({
         rechnung: fresh, positionen: freshPositionen, auftraggeber: fresh.auftraggeber,
         rechnungsadresse: fresh.rechnungsadresse, firma, ausSnapshot, bilder,
       }));
+      if (einbettung) blob = await pdfMitBuendelSeiten(blob, einbettung);
 
       const jahr = (fresh.datum ?? '').slice(0, 4) || String(new Date().getFullYear());
       const filename = rechnungPdfFilename(fresh.rechnungsnummer, standortTeil(standorte, fresh.auftraggeber_id, fresh.niederlassung_id ?? null));
@@ -805,6 +824,11 @@ export function RechnungDetailPage() {
       const { error: uErr } = await supabase
         .from('rechnungen').update({ pdf_url: path }).eq('id', rechnung.id);
       if (uErr) throw uErr;
+      if (einbettung) {
+        const h = await einbettungFesthalten({ id: rechnung.id, datum: fresh.datum }, einbettung);
+        setHinweis(`PDF mit ${einbettung.dokumente} Anlagen-Dokumenten erzeugt (${groessenText(blob.size)}).${h ? ` ${h}` : ''}`);
+        anlagen.neuLaden();
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'PDF-Generierung fehlgeschlagen');
@@ -836,7 +860,8 @@ export function RechnungDetailPage() {
   const storniert = status === 'storniert';
   const nurLesen = gesperrt || storniert;
   // Neueste Fassung: geladener Stand oder die gerade erzeugte (höhere Version gewinnt).
-  const geladen = anlagen.status?.versionen[0] ?? null;
+  // Nur separate Anlagen-PDFs (eingebettete stecken in der Rechnungsdatei).
+  const geladen = separateVersion;
   const aktuelleAnlagen = frischeAnlagen && (!geladen || frischeAnlagen.version > geladen.version) ? frischeAnlagen : geladen;
   const anlagenRechnung = {
     id: rechnung.id, rechnungsnummer: rechnung.rechnungsnummer, datum: rechnung.datum,
@@ -906,7 +931,10 @@ export function RechnungDetailPage() {
           <button
             type="button" className="btn-primary"
             disabled={statusBusy}
-            onClick={() => void mitAuslagenPruefung('erstellen', () => mitAnlagen('erstellen', () => {}, erstellen))}
+            onClick={() => void mitAuslagenPruefung('erstellen', () => (
+              anlagen.status?.wirksam === 'einbetten' && vorpruefung
+                ? setEinbettDialog({ anlass: 'erstellen', format: vorpruefung.format as RechnungsFormat, weiter: (v) => void erstellen(v) })
+                : mitAnlagen('erstellen', () => {}, () => erstellen())))}
           >{statusBusy ? 'Erstelle …' : 'Rechnung erstellen'}</button>
         )}
         {status === 'offen' && (
@@ -1429,6 +1457,17 @@ export function RechnungDetailPage() {
         />
       )}
 
+      {einbettDialog && anlagen.status && (
+        <AnlagenEinbettenDialog
+          rechnung={{ id: rechnung.id, rechnungsnummer: rechnung.rechnungsnummer, format: einbettDialog.format }}
+          umfang={anlagen.status.umfang}
+          grenzeMb={anlagen.status.grenzeMb}
+          anlass={einbettDialog.anlass}
+          onAbbrechen={() => setEinbettDialog(null)}
+          onFertig={(v) => { const w = einbettDialog.weiter; setEinbettDialog(null); w(v); }}
+        />
+      )}
+
       {anlagenDialog && anlagen.status && (
         <AnlagenErzeugenDialog
           rechnung={anlagenRechnung}
@@ -1460,7 +1499,7 @@ export function RechnungDetailPage() {
             belege_pdf_url: rechnung.belege_pdf_url,
             status: rechnung.status,
           }}
-          anlagen={aktuelleAnlagen && anlagen.status?.aktiv && rechnung.status !== 'storniert' ? {
+          anlagen={aktuelleAnlagen && anlagen.status?.wirksam === 'separat' && rechnung.status !== 'storniert' ? {
             pfad: aktuelleAnlagen.pdf_pfad,
             version: aktuelleAnlagen.version,
             dokumente: aktuelleAnlagen.dokumente,

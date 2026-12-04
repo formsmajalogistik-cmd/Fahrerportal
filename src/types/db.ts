@@ -219,6 +219,11 @@ export interface TemplatePdf {
    * Sonderzeichen werden beim Auflösen durch Unterstriche ersetzt.
    */
   filename_pattern?: string | null;
+  /**
+   * Teil-Art für die Ablage der Einzel-PDFs (Migration 125): protokoll,
+   * fotos, belege, sonstiges. Leer = automatisch erkannt (lib/pdfTeile).
+   */
+  teil_art?: 'protokoll' | 'fotos' | 'belege' | 'sonstiges' | null;
 }
 
 export interface EmailConfig {

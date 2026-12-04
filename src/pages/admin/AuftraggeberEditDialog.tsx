@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, useMemo } from 'react';
 import { anlagenSchemaVorhanden, parseUmfang, type AnlagenUmfang } from '../../lib/rechnungAnlagen';
+import { anlagenModusAus, STANDARD_GRENZE_MB, type AnlagenModus } from '../../lib/rechnungEinbetten';
 import { supabase } from '../../lib/supabase';
 import { XIcon } from '../../components/icons';
 import type { Auftraggeber, AuftraggeberKontakt } from '../../types/db';
@@ -68,8 +69,15 @@ export function AuftraggeberEditDialog({ initial, onClose, onSaved, kundennummer
   // Anlagen-PDF zur Rechnung (Migration 123) — Niederlassungen erben.
   const [anlagenSchema, setAnlagenSchema] = useState(false);
   useEffect(() => { void anlagenSchemaVorhanden().then(setAnlagenSchema); }, []);
-  const initialAnlagen = initial as { anlagen_mit_rechnung?: boolean; anlagen_umfang?: unknown } | null | undefined;
-  const [anlagenAktiv, setAnlagenAktiv] = useState<boolean>(!!initialAnlagen?.anlagen_mit_rechnung);
+  const initialAnlagen = initial as { anlagen_mit_rechnung?: boolean; anlagen_umfang?: unknown; anlagen_modus?: string | null; anlagen_grenze_mb?: number | null } | null | undefined;
+  // Migration 125: Auswahl keine | separat | einbetten (+ Warngrenze der Rechnungsdatei)
+  const [modus125, setModus125] = useState(false);
+  useEffect(() => {
+    void supabase.from('auftraggeber').select('anlagen_modus').limit(1).then(({ error }) => setModus125(!error));
+  }, []);
+  const [anlagenModus, setAnlagenModus] = useState<AnlagenModus>(anlagenModusAus(initialAnlagen));
+  const anlagenAktiv = anlagenModus !== 'keine';
+  const [anlagenGrenze, setAnlagenGrenze] = useState<string>(initialAnlagen?.anlagen_grenze_mb ? String(initialAnlagen.anlagen_grenze_mb).replace('.', ',') : '');
   const [anlagenUmfang, setAnlagenUmfang] = useState<AnlagenUmfang>(() => parseUmfang(initialAnlagen?.anlagen_umfang));
   const [email1, setEmail1]   = useState(initial?.email1 ?? '');
   const [email2, setEmail2]   = useState(initial?.email2 ?? '');
@@ -188,6 +196,10 @@ export function AuftraggeberEditDialog({ initial, onClose, onSaved, kundennummer
         rechnungsformat: (rechnungsformat as unknown as Json | null) ?? null,
         ...(nlSchema ? { hauptsitz_bezeichnung: hauptsitzBez.trim() || null } : {}),
         ...(anlagenSchema ? { anlagen_mit_rechnung: anlagenAktiv, anlagen_umfang: anlagenUmfang as unknown as Json } : {}),
+        ...(modus125 ? {
+          anlagen_modus: anlagenModus,
+          anlagen_grenze_mb: Number(anlagenGrenze.replace(',', '.')) > 0 ? Number(anlagenGrenze.replace(',', '.')) : null,
+        } : {}),
         ...(schemaOk ? {
           land_code: normLandCode(eRechnung.landCode),
           erechnung_format: eRechnung.format,
@@ -365,25 +377,38 @@ export function AuftraggeberEditDialog({ initial, onClose, onSaved, kundennummer
 
           {anlagenSchema && (
             <div className="space-y-2 rounded-lg border border-maja-navy/10 p-4" data-testid="ag-anlagen">
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-0.5 h-4 w-4" checked={anlagenAktiv} onChange={(e) => setAnlagenAktiv(e.target.checked)} />
-                <span>
-                  <span className="font-semibold text-maja-navy">Anlagen mit der Rechnung versenden</span>
-                  <span className="block text-xs text-maja-muted">
-                    Protokoll und Belege der Touren als separate PDF zur Rechnungs-Mail. Die Rechnungsdatei bleibt unverändert.
-                    Gilt auch für die Niederlassungen; je Rechnung ab- oder anwählbar.
-                  </span>
-                </span>
-              </label>
+              <fieldset className="space-y-1 text-sm">
+                <legend className="font-semibold text-maja-navy">Anlagen zur Rechnung</legend>
+                <p className="text-xs text-maja-muted">Protokoll und Belege der Touren. Gilt auch für die Niederlassungen; je Rechnung ab- oder anwählbar. Fahrzeugfotos nie.</p>
+                {([
+                  ['keine', 'Keine', null],
+                  ['separat', 'Separate PDF in derselben Mail', 'Die Rechnungsdatei bleibt unverändert; die Anlagen-PDF geht als eigene Datei mit.'],
+                  ['einbetten', 'In die Rechnungsdatei einbetten', 'Für Empfänger, deren System nur die Rechnungsdatei übernimmt: ZUGFeRD mit Anlage-Seiten und Anlagen im XML (BG-24), XRechnung mit Anlagen im XML, PDF mit angehängten Seiten. Wird beim Erstellen geprüft; danach ist die E-Rechnung gesperrt.'],
+                ] as const).filter(([k]) => k !== 'einbetten' || modus125).map(([k, l, h]) => (
+                  <label key={k} className="flex items-start gap-2">
+                    <input type="radio" name="ag-anlagen-modus" className="mt-0.5 h-4 w-4" checked={anlagenModus === k} onChange={() => setAnlagenModus(k)} />
+                    <span>{l}{h && <span className="block text-xs text-maja-muted">{h}</span>}</span>
+                  </label>
+                ))}
+              </fieldset>
               {anlagenAktiv && (
                 <div className="flex flex-col gap-1 pl-6 text-sm sm:flex-row sm:flex-wrap sm:gap-4">
-                  {([['protokoll', 'Protokoll-PDF der verknüpften Formulare'], ['belege', 'Belege (Zusätze)'], ['weitere', 'weitere Dokumente der Tour']] as const).map(([k, l]) => (
+                  {([['protokoll', 'Protokoll-PDF der verknüpften Formulare'], ['belege', 'Belege (Zusätze)'], ['weitere', 'weitere Dokumente der Tour']] as const)
+                    .filter(([k]) => k !== 'weitere' || anlagenModus === 'separat').map(([k, l]) => (
                     <label key={k} className="flex items-center gap-2">
                       <input type="checkbox" className="h-4 w-4" checked={anlagenUmfang[k]}
                              onChange={(e) => setAnlagenUmfang((u) => ({ ...u, [k]: e.target.checked }))} />
                       {l}
                     </label>
                   ))}
+                </div>
+              )}
+              {anlagenModus === 'einbetten' && (
+                <div className="pl-6">
+                  <label htmlFor="ag-anlagen-grenze" className="label">Warngrenze der Rechnungsdatei (MB)</label>
+                  <input id="ag-anlagen-grenze" className="input w-32" inputMode="decimal" placeholder={String(STANDARD_GRENZE_MB)}
+                         value={anlagenGrenze} onChange={(e) => setAnlagenGrenze(e.target.value)} />
+                  <p className="mt-0.5 text-xs text-maja-muted">Vor dem Erstellen wird gewarnt, wenn die Datei größer wird (leer = {STANDARD_GRENZE_MB} MB).</p>
                 </div>
               )}
             </div>

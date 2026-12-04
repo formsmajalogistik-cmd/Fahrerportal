@@ -53,6 +53,32 @@ const COL = {
 const TABLE_W = A4_W - 2 * MARGIN_X;
 const COL_BEZ = TABLE_W - COL.pos - COL.menge - COL.einzel - COL.gesamt - COL.ust;
 
+// Layout 2 (Migration 125): Netto UND Brutto je Position.
+// Pos. · Bezeichnung · Menge · Einzelpreis (netto) · Netto · USt % · Brutto
+const COL2 = { pos: 26, menge: 44, einzel: 66, netto: 72, ust: 38, brutto: 76 };
+const COL2_BEZ = TABLE_W - COL2.pos - COL2.menge - COL2.einzel - COL2.netto - COL2.ust - COL2.brutto;
+const ROW2_LINE_H = 12;
+export const BRUTTO_HINWEIS = 'Brutto je Position zur Information; maßgeblich sind die Summen je Steuersatz.';
+
+/** Brutto einer Position (Information) — Netto × (1 + Satz), auf Cent gerundet. */
+export function positionsBrutto(netto: number, satz: number): number {
+  return Math.round(Number(netto) * (1 + Number(satz) / 100) * 100 + Number.EPSILON) / 100;
+}
+
+/**
+ * Hinweis nötig? Eine Abweichung zwischen Summe der Positions-Bruttos und
+ * Gesamtbrutto ist nur möglich, wenn ein Steuersatz (> 0 %) mehr als eine
+ * Position hat — bei genau einer Position je Satz ist sie ausgeschlossen.
+ */
+export function bruttoHinweisNoetig(positionen: Array<{ ust_satz: number | null }>, defaultUst: number): boolean {
+  const n = new Map<number, number>();
+  for (const p of positionen) {
+    const satz = p.ust_satz != null ? Number(p.ust_satz) : defaultUst;
+    if (satz > 0) n.set(satz, (n.get(satz) ?? 0) + 1);
+  }
+  return [...n.values()].some((x) => x > 1);
+}
+
 // ----- Eingabe-Datenmodelle -----
 export interface RechnungPdfPosition {
   position_nr: number;
@@ -83,6 +109,11 @@ export interface RechnungPdfInput {
   einleitungstext?: string | null;
   /** Optionaler Fließtext unter dem Summenblock, vor dem Gruß. */
   schlusstext?: string | null;
+  /**
+   * Layout 2 (Migration 125): je Position Netto UND Brutto (+ Hinweis, falls
+   * Rundungsabweichungen möglich). Ohne: bisheriges Layout, unverändert.
+   */
+  bruttoJePosition?: boolean;
   /** Beschriftung der Gesamtbetrags-Zeile. Default "Brutto". */
   summenLabel?: string;
   anrede: string | null;
@@ -456,16 +487,105 @@ function drawTitelUndAnrede(ctx: PageCtx, input: RechnungPdfInput) {
   }
   ctx.y -= 6;
   if (input.anrede) {
-    page.drawText(winAnsi(input.anrede), {
-      x: MARGIN_X, y: ctx.y,
-      size: 10, font: fonts.regular, color: INK,
-    });
-    ctx.y -= 18;
+    // Einzeilig und passend: genau wie bisher. Mit Zeilenumbruch oder zu
+    // lang: umbrechen (vorher wurde „\n" zu „?" und langer Text lief aus der Seite).
+    const einzeilig = !/[\r\n]/.test(input.anrede)
+      && fonts.regular.widthOfTextAtSize(winAnsi(input.anrede), 10) <= TABLE_W;
+    if (einzeilig) {
+      page.drawText(winAnsi(input.anrede), {
+        x: MARGIN_X, y: ctx.y,
+        size: 10, font: fonts.regular, color: INK,
+      });
+      ctx.y -= 18;
+    } else {
+      drawFliesstext(ctx, input.anrede.trim());
+      ctx.y -= 4;
+    }
   }
   if (input.einleitungstext && input.einleitungstext.trim()) {
     drawFliesstext(ctx, input.einleitungstext.trim());
     ctx.y -= 6;
   }
+}
+
+function drawTableHeader2(ctx: PageCtx) {
+  const { page, fonts, y } = ctx;
+  page.drawRectangle({ x: MARGIN_X, y: y - TBL_HEAD_H, width: TABLE_W, height: TBL_HEAD_H, color: NAVY });
+  const cellY = y - TBL_HEAD_H / 2 - 4;
+  let x = MARGIN_X;
+  page.drawText('Pos.', { x: x + (COL2.pos - fonts.bold.widthOfTextAtSize('Pos.', 9)) / 2, y: cellY, size: 9, font: fonts.bold, color: WHITE });
+  x += COL2.pos;
+  page.drawText('Bezeichnung', { x: x + 4, y: cellY, size: 9, font: fonts.bold, color: WHITE });
+  x += COL2_BEZ;
+  const rechts = (label: string, w: number, zweite?: string) => {
+    if (zweite) {
+      page.drawText(label, { x: x + w - 5 - fonts.bold.widthOfTextAtSize(label, 8), y: cellY + 4.5, size: 8, font: fonts.bold, color: WHITE });
+      page.drawText(zweite, { x: x + w - 5 - fonts.regular.widthOfTextAtSize(zweite, 7.5), y: cellY - 4, size: 7.5, font: fonts.regular, color: WHITE });
+    } else {
+      page.drawText(label, { x: x + w - 5 - fonts.bold.widthOfTextAtSize(label, 9), y: cellY, size: 9, font: fonts.bold, color: WHITE });
+    }
+    x += w;
+  };
+  rechts('Menge', COL2.menge);
+  rechts('Einzelpreis', COL2.einzel, 'netto');
+  rechts('Netto', COL2.netto);
+  rechts('USt %', COL2.ust);
+  rechts('Brutto', COL2.brutto);
+  ctx.y = y - TBL_HEAD_H;
+}
+
+function bezeichnungZeilen2(p: RechnungPdfPosition, font: PDFFont): string[] {
+  const z = wrapText(p.bezeichnung, font, 10, COL2_BEZ - 8);
+  return z.length ? z : [''];
+}
+
+function positionHeight2(p: RechnungPdfPosition, font: PDFFont): number {
+  return ROW_BASE_H + (bezeichnungZeilen2(p, font).length - 1) * ROW2_LINE_H + p.unterzeilen.length * ROW_SUB_H;
+}
+
+function drawPosition2(ctx: PageCtx, p: RechnungPdfPosition, defaultUst: number) {
+  const { page, fonts } = ctx;
+  const totalH = positionHeight2(p, fonts.regular);
+  const topY = ctx.y;
+  const baseY = topY - 12;
+  const posText = String(p.position_nr);
+  page.drawText(posText, { x: MARGIN_X + (COL2.pos - fonts.regular.widthOfTextAtSize(posText, 9.5)) / 2, y: baseY, size: 9.5, font: fonts.regular, color: NAVY });
+  const xBez = MARGIN_X + COL2.pos + 4;
+  let zy = baseY;
+  for (const z of bezeichnungZeilen2(p, fonts.regular)) {
+    if (z) page.drawText(winAnsi(z), { x: xBez, y: zy, size: 10, font: fonts.regular, color: INK });
+    zy -= ROW2_LINE_H;
+  }
+  let subY = zy + ROW2_LINE_H - ROW_SUB_H;
+  for (const u of p.unterzeilen) {
+    if (u !== '') {
+      // Unterzeilen ebenfalls auf die Spaltenbreite begrenzt (kein Überlauf in die Beträge).
+      let t = winAnsi(u);
+      if (fonts.regular.widthOfTextAtSize(t, 8.5) > COL2_BEZ - 16) {
+        while (t.length > 1 && fonts.regular.widthOfTextAtSize(`${t}...`, 8.5) > COL2_BEZ - 16) t = t.slice(0, -1);
+        t = `${t}...`;
+      }
+      page.drawText(t, { x: xBez + 8, y: subY, size: 8.5, font: fonts.regular, color: MUTED });
+    }
+    subY -= ROW_SUB_H;
+  }
+  let xR = MARGIN_X + COL2.pos + COL2_BEZ;
+  const rechts = (text: string, w: number, opts?: { color?: ReturnType<typeof rgb>; bold?: boolean; size?: number }) => {
+    const sz = opts?.size ?? 9.5;
+    const font = opts?.bold ? fonts.bold : fonts.regular;
+    page.drawText(text, { x: xR + w - 5 - font.widthOfTextAtSize(text, sz), y: baseY, size: sz, font, color: opts?.color ?? INK });
+    xR += w;
+  };
+  const eff = p.ust_satz != null ? Number(p.ust_satz) : defaultUst;
+  const isOverride = p.ust_satz != null && Number(p.ust_satz) !== defaultUst;
+  rechts(formatMenge(p.menge), COL2.menge);
+  rechts(formatEurPlain(p.einzelpreis), COL2.einzel);
+  rechts(formatEur(p.gesamtpreis), COL2.netto, { bold: true });
+  rechts(`${formatPercent(eff)} %`, COL2.ust, { color: isOverride ? NAVY : MUTED, bold: isOverride, size: 9 });
+  rechts(formatEur(positionsBrutto(p.gesamtpreis, eff)), COL2.brutto);
+  const bottomY = topY - totalH;
+  page.drawLine({ start: { x: MARGIN_X, y: bottomY }, end: { x: MARGIN_X + TABLE_W, y: bottomY }, thickness: 0.3, color: SEPARATOR });
+  ctx.y = bottomY;
 }
 
 function drawTableHeader(ctx: PageCtx) {
@@ -780,21 +900,26 @@ export async function generateRechnungPdf(input: RechnungPdfInput): Promise<Blob
   drawAbsenderzeile(ctx);
   drawEmpfaengerUndMeta(ctx, input);
   drawTitelUndAnrede(ctx, input);
-  drawTableHeader(ctx);
+  const brutto = !!input.bruttoJePosition;
+  const kopfZeichnen = (c: PageCtx) => (brutto ? drawTableHeader2(c) : drawTableHeader(c));
+  kopfZeichnen(ctx);
 
   // Positionen — bei Bedarf Seitenumbruch, Header auf jeder Folgeseite wiederholen.
   for (let i = 0; i < positionen.length; i += 1) {
     const p = positionen[i];
-    const needed = positionHeight(p);
+    const needed = brutto ? positionHeight2(p, fonts.regular) : positionHeight(p);
     // Auf der letzten Position reservieren wir zusätzlich Platz für den
     // Summen-Block (~ 90 pt) plus Abschluss (~ 60 pt).
     const tail = (i === positionen.length - 1) ? 150 : 0;
     if (ctx.y - needed - FOOTER_H - tail < MARGIN_BOTTOM) {
       ctx = newPage(doc, fonts, logo, titel, seite);
-      drawTableHeader(ctx);
+      kopfZeichnen(ctx);
     }
-    drawPosition(ctx, p, input.ustSatzDefault);
+    if (brutto) drawPosition2(ctx, p, input.ustSatzDefault); else drawPosition(ctx, p, input.ustSatzDefault);
   }
+  // Layout 2: Hinweis, wenn sich die gerundeten Positions-Bruttos von den
+  // Summen je Steuersatz unterscheiden können.
+  const bruttoHinweis = brutto && bruttoHinweisNoetig(input.positionen, input.ustSatzDefault);
 
   // Summen + Abschluss — bei knappem Platz neue Seite.
   const sum = berechneSummenProUst(
@@ -815,8 +940,13 @@ export async function generateRechnungPdf(input: RechnungPdfInput): Promise<Blob
   const abschlussH = (absender.unterschrift || absender.stempel) ? 115 : 60;
   const summenH = 30 + Math.max(sum.groups.length, 1) * 16 + abschlussH + schlussZeilen * 14
     + (input.lesekopie ? 11 : 0);
-  if (ctx.y - summenH - FOOTER_H < MARGIN_BOTTOM) {
+  if (ctx.y - summenH - (bruttoHinweis ? 12 : 0) - FOOTER_H < MARGIN_BOTTOM) {
     ctx = newPage(doc, fonts, logo, titel, seite);
+  }
+  if (bruttoHinweis) {
+    const t = winAnsi(BRUTTO_HINWEIS);
+    ctx.page.drawText(t, { x: MARGIN_X + TABLE_W - fonts.regular.widthOfTextAtSize(t, 7.5), y: ctx.y - 9, size: 7.5, font: fonts.regular, color: MUTED });
+    ctx.y -= 12;
   }
   drawSummenBlock(ctx, sum.groups, sum, input);
   await drawAbschluss(ctx, doc, input.schlusstext, absender);

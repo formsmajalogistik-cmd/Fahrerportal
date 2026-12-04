@@ -10,7 +10,7 @@
 // Protokollen; die App zeichnet Werte direkt auf die Seite). Bilder
 // bekommen eine eigene Seite (Layout „Einzeln").
 
-import { PDFDocument, PDFHexString, PDFName, PDFNumber, StandardFonts, rgb, type PDFDict, type PDFRef } from 'pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, PDFNumber, StandardFonts, rgb, type PDFDict, type PDFFont, type PDFRef } from 'pdf-lib';
 import { entferneFormularfelder } from './pdfFormularfelder';
 import { belegeEinzelnAnhaengen } from '../pages/admin/belege/belegPdf';
 
@@ -26,6 +26,12 @@ export interface AnlagenTeil {
   name: string;
   bytes: Uint8Array;
   contentType: string;
+  /**
+   * Nur Belege: Kennzeichen je Beleg (Einzelseiten-Layout wie beim Mail-
+   * Versand, Prompt 131). Gesetzt → Kopf + Kennzeichen auf jeder Seite,
+   * auch bei PDF-Belegen.
+   */
+  kennzeichen?: string | null;
 }
 
 export interface AnlagenErgebnis {
@@ -33,6 +39,12 @@ export interface AnlagenErgebnis {
   seiten: number;
   /** Seitenzahl je Teil (gleiche Reihenfolge wie die Eingabe). */
   seitenJeTeil: number[];
+}
+
+/** Text auf die Zeichen der Standardschrift beschränken (sonst wirft pdf-lib, z.B. bei „→" in Dateinamen). */
+export function winAnsi(text: string, font: PDFFont): string {
+  const erlaubt = new Set(font.getCharacterSet());
+  return [...text.replace(/[\r\n\t]+/g, ' ')].map((c) => (erlaubt.has(c.codePointAt(0)!) ? c : '?')).join('');
 }
 
 export class AnlagenTeilFehler extends Error {
@@ -62,7 +74,17 @@ export async function bauAnlagenPdf(teile: AnlagenTeil[], opt: { titel: string; 
     const t = teile[i];
     startSeite.push(doc.getPageCount());
     const vorher = doc.getPageCount();
-    if (istPdf(t)) {
+    if (t.art === 'belege' && t.kennzeichen !== undefined) {
+      try {
+        await belegeEinzelnAnhaengen(doc, [istPdf(t)
+          ? { art: 'pdf', bytes: t.bytes, kennzeichen: t.kennzeichen, name: t.name }
+          : { art: 'bild', blob: new Blob([t.bytes as BlobPart], { type: t.contentType }), kennzeichen: t.kennzeichen, name: t.name }], {
+          titel: winAnsi(`Belege · Tour ${t.tourNr}`, font),
+        });
+      } catch (e) {
+        throw new AnlagenTeilFehler(i, `${t.name}: Beleg nicht lesbar (${e instanceof Error ? e.message : e})`);
+      }
+    } else if (istPdf(t)) {
       let quelle: PDFDocument;
       try {
         quelle = await PDFDocument.load(t.bytes, { updateMetadata: false });
@@ -75,7 +97,7 @@ export async function bauAnlagenPdf(teile: AnlagenTeil[], opt: { titel: string; 
     } else if (t.contentType.startsWith('image/')) {
       try {
         await belegeEinzelnAnhaengen(doc, [{ art: 'bild', blob: new Blob([t.bytes as BlobPart], { type: t.contentType }), name: t.name }], {
-          titel: `${ART_LABEL[t.art]} · Tour ${t.tourNr}`,
+          titel: winAnsi(`${ART_LABEL[t.art]} · Tour ${t.tourNr}`, font),
         });
       } catch (e) {
         throw new AnlagenTeilFehler(i, `${t.name}: Bild nicht lesbar (${e instanceof Error ? e.message : e})`);
@@ -90,15 +112,15 @@ export async function bauAnlagenPdf(teile: AnlagenTeil[], opt: { titel: string; 
     const p = doc.getPage(0);
     const { height } = p.getSize();
     let y = height - 70;
-    p.drawText(opt.titel, { x: 56, y, size: 18, font: fontBold, color: rgb(0.1, 0.16, 0.3) });
+    p.drawText(winAnsi(opt.titel, fontBold), { x: 56, y, size: 18, font: fontBold, color: rgb(0.1, 0.16, 0.3) });
     y -= 22;
-    if (opt.untertitel) { p.drawText(opt.untertitel, { x: 56, y, size: 10, font, color: rgb(0.35, 0.35, 0.4) }); y -= 18; }
+    if (opt.untertitel) { p.drawText(winAnsi(opt.untertitel, font), { x: 56, y, size: 10, font, color: rgb(0.35, 0.35, 0.4) }); y -= 18; }
     y -= 14;
     p.drawText('Inhalt', { x: 56, y, size: 11, font: fontBold }); y -= 18;
     for (let i = 0; i < teile.length; i++) {
       if (y < 60) break;
       const t = teile[i];
-      const links = `Tour ${t.tourNr} · ${ART_LABEL[t.art]} · ${t.name}`.slice(0, 95);
+      const links = winAnsi(`Tour ${t.tourNr} · ${ART_LABEL[t.art]} · ${t.name}`.slice(0, 95), font);
       p.drawText(links, { x: 56, y, size: 9, font });
       const s = `S. ${startSeite[i] + 1}`;
       p.drawText(s, { x: 539 - font.widthOfTextAtSize(s, 9), y, size: 9, font });

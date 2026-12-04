@@ -14,6 +14,7 @@
 //   Weitere    tour_dokumente (extern hochgeladene Dokumente; PDF und Bilder)
 // Fehlt etwas, wird es gemeldet — nie still weggelassen.
 
+import { anlagenModusAus, STANDARD_GRENZE_MB, type AnlagenModus } from './rechnungEinbetten';
 import { supabase } from './supabase';
 import { downloadFromOneDrive, holeDirektUrls, uploadToOneDrive } from './onedrive';
 import { asPdfPathList } from './pdfGenerate';
@@ -50,6 +51,8 @@ export function anlagenSchemaVorhanden(): Promise<boolean> {
 }
 
 export interface AnlagenVersion {
+  /** Migration 125: separat (eigene PDF) oder eingebettet (in der Rechnungsdatei). */
+  art?: 'separat' | 'eingebettet';
   id: string; version: number; pdf_pfad: string; pdf_sha256: string; groesse_bytes: number;
   dokumente: number; seiten: number; quellen: AnlagenQuelleEintrag[]; ausgelassen: AnlagenFehlend[]; erzeugt_am: string;
 }
@@ -64,24 +67,39 @@ export interface AnlagenStatus {
   /** Wirksam für diese Rechnung. */
   aktiv: boolean;
   versionen: AnlagenVersion[];
+  /** Modus des Auftraggebers (Migration 125; ohne: aus anlagen_mit_rechnung). */
+  modus: AnlagenModus;
+  /** Für diese Rechnung wirksam (mit der Wahl je Rechnung). */
+  wirksam: AnlagenModus;
+  /** Warngrenze der Rechnungsdatei in MB (Standard 10). */
+  grenzeMb: number;
 }
 
 /** null = Migration 123 fehlt (dann gibt es die Funktion nicht). */
 export async function ladeAnlagenStatus(r: { id: string; auftraggeber_id: string | null }): Promise<AnlagenStatus | null> {
   if (!(await anlagenSchemaVorhanden())) return null;
+  const agLaden = async () => {
+    if (!r.auftraggeber_id) return null;
+    const mit = await supabase.from('auftraggeber').select('anlagen_mit_rechnung, anlagen_umfang, anlagen_modus, anlagen_grenze_mb').eq('id', r.auftraggeber_id).maybeSingle();
+    if (!mit.error) return mit.data;
+    const ohne = await supabase.from('auftraggeber').select('anlagen_mit_rechnung, anlagen_umfang').eq('id', r.auftraggeber_id).maybeSingle();
+    return ohne.data;
+  };
   const [ag, wahl, vers] = await Promise.all([
-    r.auftraggeber_id
-      ? supabase.from('auftraggeber').select('anlagen_mit_rechnung, anlagen_umfang').eq('id', r.auftraggeber_id).maybeSingle()
-      : Promise.resolve({ data: null }),
+    agLaden(),
     supabase.from('rechnung_anlagen_wahl').select('senden').eq('rechnung_id', r.id).maybeSingle(),
     supabase.from('rechnung_anlagen').select('*').eq('rechnung_id', r.id).order('version', { ascending: false }),
   ]);
-  const a = (ag.data ?? null) as { anlagen_mit_rechnung?: boolean; anlagen_umfang?: unknown } | null;
-  const agAktiv = !!a?.anlagen_mit_rechnung;
+  const a = (ag ?? null) as { anlagen_mit_rechnung?: boolean; anlagen_umfang?: unknown; anlagen_modus?: string | null; anlagen_grenze_mb?: number | null } | null;
+  const modus = anlagenModusAus(a);
+  const agAktiv = modus !== 'keine';
   const w = (wahl.data as { senden?: boolean } | null)?.senden;
+  // Wahl je Rechnung: aus → keine Anlagen; an → Modus des Auftraggebers (bei „keine" → separate PDF wie 131).
+  const wirksam: AnlagenModus = w === false ? 'keine' : w === true ? (modus === 'keine' ? 'separat' : modus) : modus;
   return {
     agAktiv, umfang: parseUmfang(a?.anlagen_umfang), wahl: typeof w === 'boolean' ? w : null,
-    aktiv: typeof w === 'boolean' ? w : agAktiv,
+    aktiv: wirksam !== 'keine', modus, wirksam,
+    grenzeMb: Number(a?.anlagen_grenze_mb ?? 0) > 0 ? Number(a!.anlagen_grenze_mb) : STANDARD_GRENZE_MB,
     versionen: ((vers.data ?? []) as unknown as AnlagenVersion[]),
   };
 }

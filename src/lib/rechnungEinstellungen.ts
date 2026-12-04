@@ -9,10 +9,16 @@ const KEY = 'rechnung_einstellungen';
 
 export interface RechnungEinstellungen {
   standard_zahlungsziel_tage: number;
+  /**
+   * Netto/Brutto je Position (Layout 2) auch im ZUGFeRD-PDF zeigen.
+   * Standard aus — Entscheidung offen (Bericht: „Alternative"-Grundsatz).
+   */
+  brutto_je_position_zugferd?: boolean;
 }
 
 export const STANDARD_RECHNUNG_EINSTELLUNGEN: RechnungEinstellungen = {
   standard_zahlungsziel_tage: 14,
+  brutto_je_position_zugferd: false,
 };
 
 export function parseRechnungEinstellungen(raw: unknown): RechnungEinstellungen {
@@ -21,6 +27,7 @@ export function parseRechnungEinstellungen(raw: unknown): RechnungEinstellungen 
   return {
     standard_zahlungsziel_tage: Number.isInteger(z) && z >= 0 && z <= 365
       ? z : STANDARD_RECHNUNG_EINSTELLUNGEN.standard_zahlungsziel_tage,
+    brutto_je_position_zugferd: o.brutto_je_position_zugferd === true,
   };
 }
 

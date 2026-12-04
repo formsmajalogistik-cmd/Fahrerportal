@@ -15,6 +15,7 @@
 
 import { supabase } from '../supabase';
 import { ladeAbsenderBilder } from '../absenderSignatur';
+import { ladeRechnungEinstellungen } from '../rechnungEinstellungen';
 import { firmendatenFuerBeleg } from '../firmendaten';
 import { archiviereERechnungApi, type ERechnungDokument } from '../onedrive';
 import { loadGutschriftSettings } from '../gutschriftSettings';
@@ -28,6 +29,9 @@ import { hatFehler, pruefeERechnung, type Mangel } from './pruefung';
 import { profilFuerFormat } from './stammdaten';
 import { gutschriftPdfInputAus, rechnungPdfInputAus } from './belegPdf';
 import { ERechnungAbbruch, type ERechnungProfil } from './typen';
+import {
+  einbettungFesthalten, pdfMitBuendelSeiten, xmlMitBuendel, zugferdMitBuendelSeiten, type EinbettVorbereitung,
+} from '../rechnungEinbetten';
 
 /**
  * ZUGFeRD: Schrift und fontkit erst bei Bedarf laden (nur dieses Format
@@ -50,7 +54,7 @@ export interface Vorpruefung {
 export type ErstellErgebnis =
   | { art: 'pdf' }
   | { art: 'blockiert'; vorpruefung: Vorpruefung }
-  | { art: 'erechnung'; dokument: ERechnungDokument; maengel: Mangel[] }
+  | { art: 'erechnung'; dokument: ERechnungDokument; maengel: Mangel[]; hinweis?: string | null }
   | { art: 'fehler'; meldung: string };
 
 function pruefen(a: Abbildung, profil: ERechnungProfil): { maengel: Mangel[]; abbruch: string | null } {
@@ -80,7 +84,11 @@ export async function erechnungVorpruefung(rechnungId: string): Promise<Vorpruef
  * ist, aber (noch) keine archivierte E-Rechnung hat. Wiederholbar: der
  * Server übernimmt identische Dateien und überschreibt nie.
  */
-export async function rechnungERechnungErzeugen(rechnungId: string): Promise<{ dokument: ERechnungDokument; maengel: Mangel[] }> {
+export async function rechnungERechnungErzeugen(
+  rechnungId: string,
+  /** Anlagen einbetten (Auftraggeber-Option „einbetten", vorher geprüft und vorbereitet). */
+  opt: { einbettung?: EinbettVorbereitung | null } = {},
+): Promise<{ dokument: ERechnungDokument; maengel: Mangel[]; hinweis?: string | null }> {
   const q = await ladeERechnungQuelle(rechnungId);
   const r = q.rechnung;
   const profil = profilFuerFormat(r.erechnung_format);
@@ -91,16 +99,22 @@ export async function rechnungERechnungErzeugen(rechnungId: string): Promise<{ d
   const { maengel, abbruch } = pruefen(a, profil);
   if (abbruch) throw new Error(abbruch);
   if (hatFehler(maengel)) throw new Error(maengel.filter((m) => m.schwere === 'fehler').map((m) => m.text).join('; '));
-  const xml = erzeugeCii(a.daten, profil);
+  const ein = opt.einbettung ?? null;
+  // B: gebündelte Anlagen-PDF im XML (BG-24) — für XML-Formate und das XML im ZUGFeRD-PDF.
+  const xml = ein ? xmlMitBuendel(erzeugeCii(a.daten, profil), ein, r.rechnungsnummer) : erzeugeCii(a.daten, profil);
   const bilder = await ladeAbsenderBilder({ mitUnterschrift: r.mit_unterschrift ?? true, mitStempel: r.mit_stempel ?? true });
   const zugferd = await zugferdOption(r.erechnung_format, xml);
-  const pdf = await generateRechnungPdf(rechnungPdfInputAus({
+  const { brutto_je_position_zugferd: bruttoImZugferd } = await ladeRechnungEinstellungen();
+  let pdf = await generateRechnungPdf(rechnungPdfInputAus({
     rechnung: r, positionen: q.positionen, auftraggeber: q.auftraggeber,
-    firma, ausSnapshot, erechnung: a.daten, bilder, zugferd,
+    firma, ausSnapshot, erechnung: a.daten, bilder, zugferd, bruttoImZugferd,
   }));
+  // A: sichtbare Anlage-Seiten — ZUGFeRD als JPEG (PDF/A-3b), Lesekopie unverändert angehängt.
+  if (ein) pdf = zugferd ? await zugferdMitBuendelSeiten(pdf, ein) : await pdfMitBuendelSeiten(pdf, ein);
   // ZUGFeRD: nur EINE Datei (das XML steckt im PDF).
   const dokument = await archiviereERechnungApi('rechnung', rechnungId, zugferd ? null : xml, pdf);
-  return { dokument, maengel };
+  const hinweis = ein ? await einbettungFesthalten({ id: rechnungId, datum: r.datum }, ein) : null;
+  return { dokument, maengel, hinweis };
 }
 
 /**
@@ -109,17 +123,23 @@ export async function rechnungERechnungErzeugen(rechnungId: string): Promise<{ d
  * Vorprüfung, Statuswechsel, Erzeugung + Archiv; bei Fehlern zurück
  * auf Entwurf.
  */
-export async function rechnungErstellen(rechnungId: string): Promise<ErstellErgebnis> {
+export async function rechnungErstellen(
+  rechnungId: string,
+  opt: { einbettung?: EinbettVorbereitung | null } = {},
+): Promise<ErstellErgebnis> {
   const vp = await erechnungVorpruefung(rechnungId);
   if (vp && (vp.abbruch || hatFehler(vp.maengel))) return { art: 'blockiert', vorpruefung: vp };
 
-  const { error } = await supabase.from('rechnungen').update({ status: 'offen' }).eq('id', rechnungId);
+  // Neue Belege: Layout mit Netto/Brutto je Position (Migration 125). Ohne
+  // die Spalte bleibt es beim bisherigen Statuswechsel.
+  let { error } = await supabase.from('rechnungen').update({ status: 'offen', pdf_layout: 2 }).eq('id', rechnungId);
+  if (error && /pdf_layout/.test(error.message)) ({ error } = await supabase.from('rechnungen').update({ status: 'offen' }).eq('id', rechnungId));
   if (error) return { art: 'fehler', meldung: error.message };
   if (!vp) return { art: 'pdf' };
 
   try {
-    const { dokument, maengel } = await rechnungERechnungErzeugen(rechnungId);
-    return { art: 'erechnung', dokument, maengel };
+    const { dokument, maengel, hinweis } = await rechnungERechnungErzeugen(rechnungId, opt);
+    return { art: 'erechnung', dokument, maengel, hinweis };
   } catch (e) {
     const grund = (e instanceof Error ? e.message : String(e)).replace(/^ERECHNUNG_BEREITS_ARCHIVIERT:\s*/, '');
     // Antwort verloren, aber doch archiviert? Dann gilt sie als erzeugt.
@@ -163,6 +183,7 @@ export async function gutschriftERechnungErzeugen(gutschriftId: string): Promise
     gutschrift: g, positionen: q.positionen, auftraggeber: q.auftraggeber,
     firma, ausSnapshot, erechnung: a.daten, bilder,
     dokumentbezeichnung: cfg.dokumentbezeichnung, summenLabel: cfg.summen_label, zugferd: await zugferdOption(g.erechnung_format, xml),
+    bruttoImZugferd: (await ladeRechnungEinstellungen()).brutto_je_position_zugferd,
   }));
   const dokument = await archiviereERechnungApi('gutschrift', gutschriftId, g.erechnung_format === 'zugferd' ? null : xml, pdf);
   return { dokument, maengel };

@@ -14,6 +14,7 @@ import type {
   EmailConfig, FieldMapping, FormSchema, FormularTemplate, TemplatePdf,
 } from '../../types/db';
 import { formularPlatzhalter, type PlaceholderToken } from '../../lib/formularPlatzhalter';
+import { PDF_TEIL_ART_LABEL, erkannteTeilArt, type PdfTeilArt } from '../../lib/pdfTeile';
 import type { Json } from '../../types/supabase';
 
 export type { PlaceholderToken } from '../../lib/formularPlatzhalter';
@@ -472,6 +473,8 @@ export function TemplateEditorPage() {
             onDelete={(pdf) => setConfirmDeletePdf(pdf)}
             onAdd={addPdf}
             onPatternChange={updatePdfPattern}
+            schema={schema}
+            onTeilArtChange={(id, art) => setPdfs(pdfs.map((p) => (p.id === id ? { ...p, teil_art: art } : p)))}
             placeholders={placeholderTokens}
             canAdd={true}
             onMove={(id, dir) => {
@@ -573,8 +576,11 @@ export function TemplateEditorPage() {
 
 function PdfTabs({
   pdfs, activeId, onSelect, onRename, onDelete, onAdd, onPatternChange, placeholders, canAdd,
-  onMove,
+  onMove, schema, onTeilArtChange,
 }: {
+  /** Für die automatisch erkannte Teil-Art (lib/pdfTeile). */
+  schema: FormSchema;
+  onTeilArtChange: (id: string, art: PdfTeilArt | null) => void;
   pdfs: TemplatePdf[];
   activeId: string | null;
   onSelect: (id: string) => void;
@@ -656,6 +662,18 @@ function PdfTabs({
             fallback={active.id}
             placeholders={placeholders}
           />
+          <div className="mt-3 w-full border-t border-maja-navy/10 pt-3" data-testid="pdf-teil-art">
+            <label htmlFor={`teil-art-${active.id}`} className="label">Teil-Art (für Rechnungs-Anlagen)</label>
+            <select id={`teil-art-${active.id}`} className="input" value={active.teil_art ?? ''}
+                    onChange={(e) => onTeilArtChange(active.id, (e.target.value || null) as PdfTeilArt | null)}>
+              <option value="">Automatisch — erkannt: {PDF_TEIL_ART_LABEL[erkannteTeilArt(active.field_mapping ?? {}, schema)]}</option>
+              {(Object.keys(PDF_TEIL_ART_LABEL) as PdfTeilArt[]).map((a) => <option key={a} value={a}>{PDF_TEIL_ART_LABEL[a]}</option>)}
+            </select>
+            <p className="mt-1 text-xs text-maja-muted">
+              Protokoll und Belege werden bei jeder PDF-Erzeugung zusätzlich einzeln neben der Gesamt-PDF abgelegt
+              (…_Protokoll.pdf, …_Belege.pdf) und können so in die Rechnung. Fahrzeugfotos nie.
+            </p>
+          </div>
         </div>
       )}
     </div>

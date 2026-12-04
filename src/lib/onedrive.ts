@@ -236,17 +236,31 @@ export async function archiviereERechnungApi(
   /** XML-Datei; null bei ZUGFeRD (das XML steckt im PDF, der Server liest es dort aus). */
   xml: string | null, pdf: Blob,
 ): Promise<ERechnungDokument> {
-  const xmlB64 = xml == null ? undefined : await bytesToBase64(new TextEncoder().encode(xml));
-  const pdfB64 = await bytesToBase64(new Uint8Array(await pdf.arrayBuffer()));
-  // Vercel-Functions nehmen höchstens ~4,5 MB Body an.
-  if (pdfB64.length + (xmlB64?.length ?? 0) > 4_000_000) {
-    throw new Error(`Die Datei ist mit ${(pdf.size / 1_048_576).toFixed(1)} MB zu groß für die Ablage (Grenze ca. 3 MB). Bitte melden.`);
+  const xmlBytes = xml == null ? null : new TextEncoder().encode(xml);
+  // Vercel-Functions nehmen höchstens ~4,5 MB Body an (Base64 +33 %). Größere
+  // Dateien (z.B. mit eingebetteten Anlagen) gehen in Teilstücken in einen
+  // Zwischenordner; der Server übernimmt sie von dort und räumt auf.
+  let nutzlast: Record<string, unknown>;
+  if (pdf.size + (xmlBytes?.length ?? 0) > 2_900_000) {
+    const ordner = `Maja-Logistik/_Versand/erechnung-${id}-${Date.now()}`;
+    const pdfTemp = `${ordner}/${beleg}.pdf`;
+    await uploadToOneDrive(pdfTemp, pdf);
+    let xmlTemp: string | undefined;
+    if (xmlBytes) {
+      xmlTemp = `${ordner}/${beleg}.xml`;
+      await uploadToOneDrive(xmlTemp, new Blob([xmlBytes as BlobPart], { type: 'application/xml' }));
+    }
+    nutzlast = { beleg, id, pdf_temp_pfad: pdfTemp, ...(xmlTemp ? { xml_temp_pfad: xmlTemp } : {}) };
+  } else {
+    const xmlB64 = xmlBytes == null ? undefined : await bytesToBase64(xmlBytes);
+    const pdfB64 = await bytesToBase64(new Uint8Array(await pdf.arrayBuffer()));
+    nutzlast = { beleg, id, xml_base64: xmlB64, pdf_base64: pdfB64 };
   }
   const resp = await fetchWithAuthRetry('/api/onedrive?action=erechnung-archivieren', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ beleg, id, xml_base64: xmlB64, pdf_base64: pdfB64 }),
-    timeoutMs: 90_000,
+    body: JSON.stringify(nutzlast),
+    timeoutMs: 240_000,
   });
   const j = await resp.json().catch(() => ({})) as { dokument?: ERechnungDokument; error?: string };
   if (!resp.ok || !j.dokument) throw new Error(j.error ?? `Archivierung fehlgeschlagen (${resp.status})`);

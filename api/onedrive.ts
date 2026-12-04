@@ -233,13 +233,20 @@ export default async function handler(req: Req, res: Res) {
       const id = asString(body.id);
       const xmlB64 = asString(body.xml_base64);
       const pdfB64 = asString(body.pdf_base64);
+      // Große Dateien (z.B. mit eingebetteten Anlagen): vorher in Teilstücken
+      // nach Maja-Logistik/_Versand/ hochgeladen, hier übernommen.
+      const pdfTemp = asString(body.pdf_temp_pfad);
+      const xmlTemp = asString(body.xml_temp_pfad);
+      const tempOk = (p: string | null) => !p || (p.startsWith('Maja-Logistik/_Versand/') && !istUnsichererPfad(p));
       // xml_base64 entfällt bei ZUGFeRD (das XML steckt im PDF).
-      if ((beleg !== 'rechnung' && beleg !== 'gutschrift') || !id || !pdfB64) {
-        throw new HttpError(400, 'beleg / id / pdf_base64 erforderlich');
+      if ((beleg !== 'rechnung' && beleg !== 'gutschrift') || !id || (!pdfB64 && !pdfTemp) || !tempOk(pdfTemp) || !tempOk(xmlTemp)) {
+        throw new HttpError(400, 'beleg / id / pdf_base64 bzw. pdf_temp_pfad erforderlich');
       }
-      const dokument = await archiviereERechnung({
-        beleg, id, xml: xmlB64 ? base64ToBytes(xmlB64) : null, pdf: base64ToBytes(pdfB64), userId: user.id,
-      });
+      const pdf = pdfTemp ? (await downloadFile(pdfTemp)).bytes : base64ToBytes(pdfB64!);
+      const xml = xmlTemp ? (await downloadFile(xmlTemp)).bytes : xmlB64 ? base64ToBytes(xmlB64) : null;
+      const dokument = await archiviereERechnung({ beleg, id, xml, pdf, userId: user.id });
+      // Zwischenablage aufräumen (nur nach erfolgreicher Archivierung).
+      for (const t of [pdfTemp, xmlTemp]) if (t) await deleteFile(t).catch(() => {});
       res.status(200).json({ ok: true, dokument });
       return;
     }

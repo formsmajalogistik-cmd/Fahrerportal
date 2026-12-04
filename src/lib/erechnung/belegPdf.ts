@@ -26,6 +26,19 @@ interface Gemeinsam {
   bilder?: { unterschrift: string | null; stempel: string | null };
   /** ZUGFeRD: PDF/A-3 mit eingebettetem XML (setzt `erechnung` voraus). */
   zugferd?: RechnungPdfInput['zugferd'];
+  /**
+   * Layout 2 (Netto/Brutto je Position) auch im ZUGFeRD-PDF? Standard nein:
+   * Bei ZUGFeRD (AFRelationship „Alternative") soll der sichtbare Inhalt im
+   * XML stehen; Brutto je Position gibt es dort nicht (Einstellung
+   * Rechnungen → brutto_je_position_zugferd).
+   */
+  bruttoImZugferd?: boolean;
+}
+
+/** Layout 2 für diesen Beleg? (Migration 125: pdf_layout = 2; ZUGFeRD nur mit Freigabe) */
+function mitBrutto(layout: number | null | undefined, args: Gemeinsam, istZugferd: boolean): boolean {
+  if (layout !== 2) return false;
+  return !istZugferd || args.bruttoImZugferd === true;
 }
 
 function datumDe(iso: string | null | undefined): string {
@@ -104,6 +117,7 @@ export function rechnungPdfInputAus(args: Gemeinsam & {
     zugferd: e ? (args.zugferd ?? null) : null,
     absenderUnterschrift: args.bilder?.unterschrift ?? null,
     absenderStempel: args.bilder?.stempel ?? null,
+    bruttoJePosition: mitBrutto((r as { pdf_layout?: number | null }).pdf_layout, args, !!(e && args.zugferd)),
   };
 }
 
@@ -164,5 +178,6 @@ export function gutschriftPdfInputAus(args: Gemeinsam & {
     zugferd: e ? (args.zugferd ?? null) : null,
     absenderUnterschrift: args.bilder?.unterschrift ?? null,
     absenderStempel: args.bilder?.stempel ?? null,
+    bruttoJePosition: mitBrutto((g as { pdf_layout?: number | null }).pdf_layout, args, !!(e && args.zugferd)),
   };
 }

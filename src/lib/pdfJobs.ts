@@ -27,8 +27,9 @@ import { uploadToOneDrive } from './onedrive';
 import {
   formularOrdner, fuehrePdfsZusammen, fuellePdfTeil, gesamtPdfEintrag, gesamtPdfZiel,
   generatedToPdfPaths, pdfTeilZiel, planePdfTeile, prefetchFormPhotos, resetPhotoCache,
-  type GeneratedPdf,
+  pdfTeileSpeichern, teileNebenGesamtAblegen, type GeneratedPdf,
 } from './pdfGenerate';
+import { pdfTeilArt, sha256Hex, type PdfTeilEintrag } from './pdfTeile';
 import {
   endStatus, fehlendeTeile, uploadWiederholbar, alleTeileFertig,
   type JobTeil, type PdfJob,
@@ -260,7 +261,7 @@ async function ablauf({ template, formular, neu, onUpdate }: {
         } else {
           const ziel = pdfTeilZiel(folder, tplPdf, formular.daten);
           await hochladen(ziel.onedrive_path, bytes);
-          neuerTeil = { ...teil, status: 'fertig', fehler: null, ...ziel };
+          neuerTeil = { ...teil, status: 'fertig', fehler: null, ...ziel, sha256: await sha256Hex(bytes), bytes: bytes.length };
         }
         diagnose('pdf_teil_fertig', { formular: formular.id, teil: teil.pdf_id, ms: Math.round(performance.now() - t0), kb: Math.round(bytes.length / 1024), versteckt: document.hidden }, 'pdf');
       } catch (err) {
@@ -275,6 +276,7 @@ async function ablauf({ template, formular, neu, onUpdate }: {
     }
 
     let gesamt = job.gesamt;
+    let pdfTeileNeu: PdfTeilEintrag[] | null = null;
     if (!verloren && merge && alleTeileFertig(teile)) {
       try {
         const reihenfolge = (template.pdfs ?? []).filter((p) => teile.some((t) => t.pdf_id === p.id && t.status === 'fertig'));
@@ -292,6 +294,20 @@ async function ablauf({ template, formular, neu, onUpdate }: {
         const erste: TemplatePdf = reihenfolge[0];
         const ziel = gesamtPdfZiel(folder, erste, formular.daten);
         await hochladen(ziel.onedrive_path, await fuehrePdfsZusammen(bytesListe));
+        // Migration 125: Protokoll und Belege zusätzlich einzeln ablegen
+        // (gleicher Ordner). Die Gesamt-PDF bleibt, wie sie ist.
+        // Scheitert nur das, bleibt die Gesamt-PDF gültig; die Zuordnung wird
+        // geleert, damit die Rechnung „Protokoll fehlt" meldet statt alte
+        // Dateien zu nehmen.
+        try {
+          pdfTeileNeu = await teileNebenGesamtAblegen({
+            template, folder, gesamtFilename: ziel.filename,
+            teile: reihenfolge.map((p, i) => ({ tplPdf: p, bytes: bytesListe[i] })), hochladen,
+          });
+        } catch (err) {
+          pdfTeileNeu = [];
+          diagnose('pdf_teile_fehler', { formular: formular.id, fehler: err instanceof Error ? err.message : String(err) }, 'pdf');
+        }
         gesamt = { status: 'fertig', ...ziel, fehler: null };
       } catch (err) {
         gesamt = { status: 'fehler', fehler: (err instanceof Error ? err.message : String(err)).slice(0, 300) };
@@ -317,6 +333,18 @@ async function ablauf({ template, formular, neu, onUpdate }: {
       await supabase.from('ausgefuellte_formulare')
         .update({ pdf_paths: generatedToPdfPaths(erzeugt) as unknown as Json, pdf_status: 'ok', pdf_fehler: null })
         .eq('id', formular.id);
+      // Zuordnung der Einzelteile (Pfad, Teil-Art, SHA-256). Ohne Zusammen-
+      // führen sind das die einzeln hochgeladenen Teile.
+      if (!merge) {
+        pdfTeileNeu = (template.pdfs ?? []).flatMap((p) => {
+          const t = teile.find((x) => x.pdf_id === p.id && x.status === 'fertig');
+          return t?.onedrive_path ? [{
+            teil: pdfTeilArt(p, template.schema), pdf_ids: [p.id], filename: t.filename ?? '', onedrive_path: t.onedrive_path,
+            sha256: t.sha256 ?? '', bytes: t.bytes ?? 0, erzeugt_am: new Date().toISOString(),
+          }] : [];
+        });
+      }
+      if (pdfTeileNeu) await pdfTeileSpeichern(formular.id, pdfTeileNeu);
       await teileAufraeumen(job.id);
     }
     job = { ...job, status, halter: null, lease_bis: null };

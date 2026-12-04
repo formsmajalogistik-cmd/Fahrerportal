@@ -13,6 +13,9 @@ export interface JobTeil {
   onedrive_path?: string | null;
   fehler?: string | null;
   grund?: string | null;
+  /** Migration 125: Prüfsumme/Größe des hochgeladenen Teils (ohne Zusammenführen). */
+  sha256?: string | null;
+  bytes?: number | null;
 }
 
 export interface GesamtTeil {

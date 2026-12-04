@@ -99,3 +99,54 @@ export async function brenneKennzeichenEin(
     type: 'image/jpeg',
   });
 }
+
+/**
+ * Alle Seiten einer PDF als JPEG (weißer Grund, sRGB, ohne Transparenz) —
+ * für PDF/A-taugliche Anlage-Seiten im ZUGFeRD-PDF (Prototyp 133: 200 dpi,
+ * Qualität 0,85; Kleingedrucktes ab ~5,5 pt gut lesbar).
+ */
+export async function pdfSeitenJpeg(
+  bytes: Uint8Array, opt: { dpi?: number; qualitaet?: number; onSeite?: (nr: number, von: number) => void } = {},
+): Promise<Uint8Array[]> {
+  const dpi = opt.dpi ?? 200; const q = opt.qualitaet ?? 0.85;
+  const pdf = await (await ladePdfjs()).getDocument({ data: bytes.slice() }).promise;
+  const out: Uint8Array[] = [];
+  try {
+    for (let i = 1; i <= pdf.numPages; i += 1) {
+      opt.onSeite?.(i, pdf.numPages);
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: dpi / 72 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas-Kontext nicht verfügbar');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp, background: 'rgb(255,255,255)' }).promise;
+      const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
+      page.cleanup(); canvas.width = 0; canvas.height = 0;
+      if (!blob) throw new Error(`Seite ${i} konnte nicht gerendert werden`);
+      out.push(new Uint8Array(await blob.arrayBuffer()));
+    }
+  } finally {
+    await pdf.destroy();
+  }
+  return out;
+}
+
+/**
+ * Foto/Scan für eine Anlage aufbereiten: JPEG ohne Transparenz, längste
+ * Seite höchstens `maxSeite` px (Lesbarkeit von Kassenbons hat Vorrang —
+ * daher 2000 px statt der 1200 px der Belege-Fotos).
+ */
+export async function bildFuerAnlage(bytes: Uint8Array, typ: string, maxSeite = 2000, q = 0.85): Promise<Uint8Array> {
+  const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: typ }));
+  const f = Math.min(1, maxSeite / Math.max(bmp.width, bmp.height));
+  if (f === 1 && typ === 'image/jpeg' && bytes.length < 1_500_000) { bmp.close?.(); return bytes; }
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * f); c.height = Math.round(bmp.height * f);
+  const x = c.getContext('2d');
+  if (!x) throw new Error('Canvas-Kontext nicht verfügbar');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+  const blob: Blob | null = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', q));
+  if (!blob) throw new Error('Bild konnte nicht aufbereitet werden');
+  return new Uint8Array(await blob.arrayBuffer());
+}

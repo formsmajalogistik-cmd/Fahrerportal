@@ -95,6 +95,9 @@ export type Database = {
           // Migration 123 (optional, bis die Migration eingespielt ist)
           anlagen_mit_rechnung?: boolean;
           anlagen_umfang?: Json;
+          // Migration 125
+          anlagen_modus?: 'keine' | 'separat' | 'einbetten' | null;
+          anlagen_grenze_mb?: number | null;
         };
         Insert: {
           id?: string;
@@ -121,6 +124,9 @@ export type Database = {
           hauptsitz_bezeichnung?: string | null;
           anlagen_mit_rechnung?: boolean;
           anlagen_umfang?: Json;
+          // Migration 125
+          anlagen_modus?: 'keine' | 'separat' | 'einbetten' | null;
+          anlagen_grenze_mb?: number | null;
         };
         Update: {
           id?: string;
@@ -147,6 +153,9 @@ export type Database = {
           hauptsitz_bezeichnung?: string | null;
           anlagen_mit_rechnung?: boolean;
           anlagen_umfang?: Json;
+          // Migration 125
+          anlagen_modus?: 'keine' | 'separat' | 'einbetten' | null;
+          anlagen_grenze_mb?: number | null;
         };
         Relationships: [];
       };
@@ -958,10 +967,13 @@ export type Database = {
         Row: {
           id: string; rechnung_id: string; version: number; pdf_pfad: string; pdf_sha256: string; groesse_bytes: number;
           dokumente: number; seiten: number; quellen: Json; ausgelassen: Json; erzeugt_am: string; erzeugt_von: string | null;
+          /** Migration 125 */
+          art?: 'separat' | 'eingebettet';
         };
         Insert: {
           rechnung_id: string; version: number; pdf_pfad: string; pdf_sha256: string; groesse_bytes: number;
           dokumente?: number; seiten?: number; quellen?: Json; ausgelassen?: Json;
+          art?: 'separat' | 'eingebettet';
         };
         Update: never;
         Relationships: [];
@@ -1208,6 +1220,8 @@ export type Database = {
       };
       ausgefuellte_formulare: {
         Row: {
+          /** Migration 125: Einzel-PDFs (lib/pdfTeile). */
+          pdf_teile?: Json | null;
           id: string;
           fahrer_id: string;
           template_id: string;
@@ -1272,6 +1286,7 @@ export type Database = {
           zugewiesen_notiz?: string | null;
         };
         Update: {
+          pdf_teile?: Json | null;
           id?: string;
           fahrer_id?: string;
           template_id?: string;
@@ -1569,6 +1584,8 @@ export type Database = {
       };
       rechnungen: {
         Row: {
+          /** Migration 125: NULL = bisheriges Layout, 2 = Netto/Brutto je Position. */
+          pdf_layout?: number | null;
           mit_unterschrift: boolean;
           mit_stempel: boolean;
           id: string;
@@ -1616,6 +1633,7 @@ export type Database = {
           niederlassung_id: string | null;
         };
         Insert: {
+          pdf_layout?: number | null;
           mit_unterschrift?: boolean;
           mit_stempel?: boolean;
           id?: string;
@@ -1663,6 +1681,7 @@ export type Database = {
           niederlassung_id?: string | null;
         };
         Update: {
+          pdf_layout?: number | null;
           mit_unterschrift?: boolean;
           mit_stempel?: boolean;
           id?: string;
@@ -2075,6 +2094,8 @@ export type Database = {
       };
       gutschriften: {
         Row: {
+          /** Migration 125: NULL = bisheriges Layout, 2 = Netto/Brutto je Position. */
+          pdf_layout?: number | null;
           mit_unterschrift: boolean;
           mit_stempel: boolean;
           id: string;
@@ -2114,6 +2135,7 @@ export type Database = {
           niederlassung_id: string | null;
         };
         Insert: {
+          pdf_layout?: number | null;
           mit_unterschrift?: boolean;
           mit_stempel?: boolean;
           id?: string;
@@ -2153,6 +2175,7 @@ export type Database = {
           niederlassung_id?: string | null;
         };
         Update: {
+          pdf_layout?: number | null;
           mit_unterschrift?: boolean;
           mit_stempel?: boolean;
           id?: string;
