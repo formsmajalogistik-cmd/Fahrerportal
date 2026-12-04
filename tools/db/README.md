@@ -4,7 +4,7 @@
 npm run test:db
 ```
 
-Prüft Trigger, Sperren, RLS und RPCs der Migrationen 115–125 sowie die
+Prüft Trigger, Sperren, RLS und RPCs der Migrationen 115–126 sowie die
 Daten-Skripte aus `supabase/scripts/` gegen einen
 **lokalen** PostgreSQL (≥ 15) — nie gegen die echte Datenbank:
 
@@ -26,6 +26,7 @@ Daten-Skripte aus `supabase/scripts/` gegen einen
 | `123.test.sh` | E-Mail-Vorlagen: Änderungsvermerk (am/von) nur bei echter Änderung; Anlagen-PDF: Option je Auftraggeber (Standard aus), Wahl je Rechnung, Einträge unveränderlich (auch für den Server), Entwurf löschen nimmt sie mit, Rechnungen/E-Rechnungen unberührt |
 | `124.test.sh` | Belege je Tour: Erfassen nur Admin (Server setzt wer), Schlüssel/Tour unveränderlich, Platz änderbar; Vermerk „Belege noch nicht versendet“ wird beim Versand serverseitig entfernt |
 | `125.test.sh` | Einzel-PDFs/Einbetten/Layout: idempotent, Bestand bleibt `pdf_layout` NULL (alle Spalten unverändert), neue Belege Layout 2, gesperrte E-Rechnung blockiert Layout-Änderung, Prüfregeln für `anlagen_modus`/`anlagen_grenze_mb`/`rechnung_anlagen.art`, eingebetteter Vermerk unveränderlich |
+| `126.test.sh` | Vermerk „ohne Anlagen erstellt“: idempotent, Bestand unverändert, wer setzt der Server, leerer Grund abgelehnt, unveränderlich (auch für den Server), nur Admin schreibt, Admin/Test lesen, geht mit gelöschtem Entwurf |
 | `adressen.test.sh` | PLZ/Ort-Schreibskript: Probelauf ändert nichts, echter Lauf schreibt nur „eindeutig" und nichts Gefülltes, zweiter Lauf ohne Wirkung |
 | `117.test.sh` | ZUGFeRD-Eintrag ohne XML-Pfad, Export-Protokoll, Rechnungsnummer bei gescheitertem Erstellen (keine Lücke, keine Doppelvergabe) |
 
