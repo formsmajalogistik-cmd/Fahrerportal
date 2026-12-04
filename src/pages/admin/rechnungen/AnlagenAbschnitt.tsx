@@ -16,6 +16,15 @@ import {
 } from '../../../lib/rechnungAnlagen';
 import { XIcon } from '../../../components/icons';
 
+const MODUS_TEXT: Record<string, string> = { keine: 'keine Anlagen', separat: 'separate PDF', einbetten: 'einbetten' };
+
+/** „Protokoll ✓, Belege ✓ (3 Dateien, 2,1 MB)" */
+function eingebettetText(v: AnlagenVersion): string {
+  const arten = new Set(v.quellen.map((q) => q.art));
+  const teile = [`Protokoll ${arten.has('protokoll') ? '✓' : '—'}`, `Belege ${arten.has('belege') ? '✓' : '—'}`];
+  return `${teile.join(', ')} (${v.dokumente} ${v.dokumente === 1 ? 'Datei' : 'Dateien'}, ${mbText(v.groesse_bytes)})`;
+}
+
 export interface AnlagenRechnung {
   id: string; rechnungsnummer: string; datum: string; auftraggeber_id: string | null; status: string;
   /** Dateiname der Rechnungs-PDF (mit Standort) — Grundlage für Anlagen_<…>.pdf */
@@ -39,6 +48,11 @@ export function AnlagenAbschnitt({
   const aktuell = separate[0] ?? null;
   const istKorrektur = rechnung.status === 'storniert';
 
+  const abweichend = status.wahl !== null && status.wahl !== status.agAktiv;
+  async function uebernehmen() {
+    setBusy(true); setFehler(null);
+    try { await setzeAnlagenWahl(rechnung.id, null); onGeaendert(); } catch (e) { setFehler(e instanceof Error ? e.message : 'Speichern fehlgeschlagen'); } finally { setBusy(false); }
+  }
   async function wahl(senden: boolean) {
     setBusy(true); setFehler(null);
     try {
@@ -63,12 +77,26 @@ export function AnlagenAbschnitt({
           </span>
         </span>
       </label>
-      {status.wirksam === 'einbetten' && (
+      {abweichend && rechnung.status === 'entwurf' && !nurLesen && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:!bg-amber-900/30 dark:!text-amber-100" data-testid="anlagen-abweichend">
+          Einstellung des Auftraggebers weicht vom Entwurf ab (Auftraggeber: {MODUS_TEXT[status.modus]}, dieser Entwurf: {status.wahl ? 'mit' : 'ohne'} Anlagen).{' '}
+          <button type="button" className="underline" disabled={busy} onClick={() => void uebernehmen()}>Einstellung des Auftraggebers übernehmen</button>
+        </p>
+      )}
+      {(status.wirksam === 'einbetten' || eingebettet || (einbetten && status.verzicht.length > 0)) && (
         <div className="space-y-1 text-sm" data-testid="anlagen-eingebettet">
           {eingebettet ? (
-            <p>
-              <span className="font-medium text-maja-ink">In der Rechnungsdatei:</span> {anlagenKurztext(eingebettet)}
+            <p data-testid="anlagen-ergebnis">
+              <span className="font-medium text-maja-ink">Anlagen eingebettet:</span> {eingebettetText(eingebettet)}
               {' · '}<button type="button" className="text-maja-navy underline" onClick={() => void anlagenAnsehen(eingebettet)}>Anlagen-PDF ansehen</button>
+            </p>
+          ) : status.verzicht.length > 0 ? (
+            <p data-testid="anlagen-ergebnis" className="text-amber-800 dark:text-amber-200">
+              <span className="font-medium">Anlagen: keine</span> — Grund: {status.verzicht[0].grund} <span className="text-xs text-maja-muted">(bestätigt {formatDateTime(status.verzicht[0].erzeugt_am)})</span>
+            </p>
+          ) : rechnung.status !== 'entwurf' && !istKorrektur ? (
+            <p data-testid="anlagen-ergebnis" className="text-red-700 dark:text-red-300">
+              <span className="font-medium">Anlagen: keine</span> — Grund: kein Vermerk (ohne Anlagen-Prüfung erstellt{einbetten ? ', z.B. vor dieser Prüfung' : ''}). Lösung: Storno und neue Rechnung.
             </p>
           ) : (
             <p className="text-maja-muted">

@@ -984,6 +984,13 @@ export type Database = {
         Update: { senden?: boolean };
         Relationships: [];
       };
+      // Migration 126 — „ohne Anlagen erstellt" (unveränderlich, nur Admin).
+      rechnung_anlagen_verzicht: {
+        Row: { id: string; rechnung_id: string; grund: string; ausgelassen: Json; erzeugt_am: string; erzeugt_von: string | null };
+        Insert: { rechnung_id: string; grund: string; ausgelassen?: Json };
+        Update: never;
+        Relationships: [];
+      };
       // Migration 120 — nur Admin (RLS).
       touren_admin_info: {
         Row: {

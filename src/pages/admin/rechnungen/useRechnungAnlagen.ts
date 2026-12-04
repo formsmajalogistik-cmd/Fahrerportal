@@ -6,16 +6,20 @@ import { ladeAnlagenStatus, type AnlagenStatus, type AnlagenVersion } from '../.
 /** Status laden und bei Bedarf neu laden. */
 export function useRechnungAnlagen(r: { id: string; auftraggeber_id: string | null } | null) {
   const [status, setStatus] = useState<AnlagenStatus | null>(null);
+  /** Laden fehlgeschlagen — wird angezeigt, nie als „keine Anlagen" gewertet. */
+  const [fehler, setFehler] = useState<string | null>(null);
   const [stand, setStand] = useState(0);
   const id = r?.id ?? null;
   const ag = r?.auftraggeber_id ?? null;
   useEffect(() => {
     if (!id) return;
     let ab = false;
-    void ladeAnlagenStatus({ id, auftraggeber_id: ag }).then((s) => { if (!ab) setStatus(s); }).catch(() => { if (!ab) setStatus(null); });
+    void ladeAnlagenStatus({ id, auftraggeber_id: ag })
+      .then((s) => { if (!ab) { setStatus(s); setFehler(null); } })
+      .catch((e: unknown) => { if (!ab) { setStatus(null); setFehler(e instanceof Error ? e.message : String(e)); } });
     return () => { ab = true; };
   }, [id, ag, stand]);
-  return { status, neuLaden: () => setStand((n) => n + 1) };
+  return { status, fehler, neuLaden: () => setStand((n) => n + 1) };
 }
 
 export async function anlagenAnsehen(v: AnlagenVersion): Promise<void> {

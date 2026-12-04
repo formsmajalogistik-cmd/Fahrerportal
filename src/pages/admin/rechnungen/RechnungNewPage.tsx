@@ -983,10 +983,18 @@ export function RechnungNewPage() {
       }
 
       const eHinweise: string[] = [];
+      /** „einbetten" (Fix 135): nie hier still ohne Anlagen — Prüfung + Bestätigung auf der Rechnung. */
+      let anlagenPruefen: string | null = null;
       if (eRechnung) {
         for (const rid of angelegt) {
           const res = await rechnungErstellen(rid);
-          if (res.art === 'erechnung') eHinweise.push(`E-Rechnung erzeugt und archiviert (${res.dokument.xml_pfad ?? res.dokument.pdf_pfad}).`);
+          if (res.art === 'anlagen_noetig') {
+            anlagenPruefen = anlagenPruefen ?? rid;
+            eHinweise.push(rid === anlagenPruefen
+              ? 'Als Entwurf gespeichert — die Anlagen werden in die Rechnungsdatei eingebettet: bitte die Prüfung bestätigen.'
+              : 'Zweite Rechnung als Entwurf gespeichert — dort „Rechnung erstellen" (mit Anlagen-Prüfung).');
+          }
+          else if (res.art === 'erechnung') eHinweise.push(`E-Rechnung erzeugt und archiviert (${res.dokument.xml_pfad ?? res.dokument.pdf_pfad}).`);
           else if (res.art === 'blockiert') eHinweise.push(`Als Entwurf gespeichert — E-Rechnung nicht möglich: ${res.vorpruefung.abbruch ?? res.vorpruefung.maengel.filter((m) => m.schwere === 'fehler').map((m) => m.text).join('; ')}.`);
           else if (res.art === 'fehler') eHinweise.push(res.meldung);
         }
@@ -999,7 +1007,8 @@ export function RechnungNewPage() {
         ? `Die vorgeschlagene Nummer ${nummerVorschlag} war inzwischen vergeben — die Rechnung hat die Nummer ${firstNummer} erhalten.`
         : null;
       const hinweis = [nummerHinweis, ...eHinweise].filter(Boolean).join(' ') || null;
-      if (firstId) navigate(`/rechnungen/${firstId}`, hinweis ? { state: { hinweis } } : undefined);
+      if (anlagenPruefen) navigate(`/rechnungen/${anlagenPruefen}`, { state: { hinweis, anlagenErstellen: true } });
+      else if (firstId) navigate(`/rechnungen/${firstId}`, hinweis ? { state: { hinweis } } : undefined);
       else navigate('/rechnungen');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

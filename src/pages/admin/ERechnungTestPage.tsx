@@ -19,7 +19,7 @@ import { firmendatenFuerBeleg, type Firmendaten } from '../../lib/firmendaten';
 import { ladeAbsenderBilder } from '../../lib/absenderSignatur';
 import { generateRechnungPdf } from './rechnungen/rechnungPdf';
 import { AnlagenEinbettenDialog } from './rechnungen/AnlagenEinbettenDialog';
-import { STANDARD_GRENZE_MB, xmlMitBuendel, zugferdMitBuendelSeiten, type EinbettVorbereitung } from '../../lib/rechnungEinbetten';
+import { STANDARD_GRENZE_MB, pdfMitAnlagen, xmlMitAnlagen, type AnlagenEntscheidung } from '../../lib/rechnungEinbetten';
 
 /** Auswahl im Test-Export; ZUGFeRD nutzt das Profil EN 16931. */
 type TestFormat = ERechnungProfil | 'zugferd';
@@ -111,15 +111,14 @@ export function ERechnungTestPage() {
     void Promise.resolve().then(() => pruefen(gewaehlt, profil, ableiten));
   }, [gewaehlt, profil, ableiten, pruefen]);
 
-  async function herunterladen(einbettung?: EinbettVorbereitung | null) {
+  async function herunterladen(entscheidung?: AnlagenEntscheidung) {
     if (!ergebnis || !gewaehlt) return;
-    if (einbetten && einbettung === undefined) { setEinbettDialog(true); return; }
+    if (einbetten && entscheidung === undefined) { setEinbettDialog(true); return; }
     setFehler(null);
     setErzeugt(true);
     try {
-      const xml = einbettung
-        ? xmlMitBuendel(erzeugeCii(ergebnis.abbildung.daten, profil), einbettung, gewaehlt.rechnungsnummer)
-        : erzeugeCii(ergebnis.abbildung.daten, profil);
+      // Derselbe Weg wie beim Erstellen (zentral, nachgeprüft) — nur nichts gespeichert.
+      const xml = xmlMitAnlagen(erzeugeCii(ergebnis.abbildung.daten, profil), entscheidung, gewaehlt.rechnungsnummer);
       if (format === 'zugferd') {
         // Derselbe Weg wie beim Erstellen: ein PDF/A-3 mit eingebettetem XML.
         const r = ergebnis.quelle.rechnung;
@@ -131,7 +130,7 @@ export function ERechnungTestPage() {
           rechnung: r, positionen: ergebnis.quelle.positionen, auftraggeber: ergebnis.quelle.auftraggeber,
           firma: ergebnis.firma, ausSnapshot: ergebnis.ausSnapshot, erechnung: ergebnis.abbildung.daten, bilder, zugferd,
         }));
-        if (einbettung) pdf = await zugferdMitBuendelSeiten(pdf, einbettung);
+        pdf = await pdfMitAnlagen(pdf, entscheidung, 'zugferd');
         speichern(pdf, testDateiname(gewaehlt.rechnungsnummer, 'pdf'));
         return;
       }
@@ -235,7 +234,7 @@ export function ERechnungTestPage() {
           grenzeMb={STANDARD_GRENZE_MB}
           anlass="test"
           onAbbrechen={() => setEinbettDialog(false)}
-          onFertig={(v) => { setEinbettDialog(false); void herunterladen(v); }}
+          onFertig={(e) => { setEinbettDialog(false); void herunterladen(e); }}
         />
       )}
 

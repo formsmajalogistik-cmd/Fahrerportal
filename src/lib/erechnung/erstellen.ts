@@ -30,8 +30,10 @@ import { profilFuerFormat } from './stammdaten';
 import { gutschriftPdfInputAus, rechnungPdfInputAus } from './belegPdf';
 import { ERechnungAbbruch, type ERechnungProfil } from './typen';
 import {
-  einbettungFesthalten, pdfMitBuendelSeiten, xmlMitBuendel, zugferdMitBuendelSeiten, type EinbettVorbereitung,
+  AnlagenEntscheidungFehlt, anlagenEntscheidungFesthalten, pdfMitAnlagen, verlangeAnlagenEntscheidung, xmlMitAnlagen,
+  type AnlagenEntscheidung,
 } from '../rechnungEinbetten';
+import type { AnlagenStatus } from '../rechnungAnlagen';
 
 /**
  * ZUGFeRD: Schrift und fontkit erst bei Bedarf laden (nur dieses Format
@@ -55,6 +57,8 @@ export type ErstellErgebnis =
   | { art: 'pdf' }
   | { art: 'blockiert'; vorpruefung: Vorpruefung }
   | { art: 'erechnung'; dokument: ERechnungDokument; maengel: Mangel[]; hinweis?: string | null }
+  /** „einbetten" ist wirksam, aber noch nicht geprüft/entschieden — es wurde NICHTS geändert. */
+  | { art: 'anlagen_noetig'; status: AnlagenStatus; format: string }
   | { art: 'fehler'; meldung: string };
 
 function pruefen(a: Abbildung, profil: ERechnungProfil): { maengel: Mangel[]; abbruch: string | null } {
@@ -86,9 +90,10 @@ export async function erechnungVorpruefung(rechnungId: string): Promise<Vorpruef
  */
 export async function rechnungERechnungErzeugen(
   rechnungId: string,
-  /** Anlagen einbetten (Auftraggeber-Option „einbetten", vorher geprüft und vorbereitet). */
-  opt: { einbettung?: EinbettVorbereitung | null } = {},
+  /** Anlagen (Auftraggeber-Option „einbetten"): mit Anlagen oder bestätigt ohne. Pflicht, wenn „einbetten" wirksam ist. */
+  opt: { anlagen?: AnlagenEntscheidung } = {},
 ): Promise<{ dokument: ERechnungDokument; maengel: Mangel[]; hinweis?: string | null }> {
+  await verlangeAnlagenEntscheidung(rechnungId, opt.anlagen);
   const q = await ladeERechnungQuelle(rechnungId);
   const r = q.rechnung;
   const profil = profilFuerFormat(r.erechnung_format);
@@ -99,9 +104,9 @@ export async function rechnungERechnungErzeugen(
   const { maengel, abbruch } = pruefen(a, profil);
   if (abbruch) throw new Error(abbruch);
   if (hatFehler(maengel)) throw new Error(maengel.filter((m) => m.schwere === 'fehler').map((m) => m.text).join('; '));
-  const ein = opt.einbettung ?? null;
+  const ein = opt.anlagen;
   // B: gebündelte Anlagen-PDF im XML (BG-24) — für XML-Formate und das XML im ZUGFeRD-PDF.
-  const xml = ein ? xmlMitBuendel(erzeugeCii(a.daten, profil), ein, r.rechnungsnummer) : erzeugeCii(a.daten, profil);
+  const xml = xmlMitAnlagen(erzeugeCii(a.daten, profil), ein, r.rechnungsnummer);
   const bilder = await ladeAbsenderBilder({ mitUnterschrift: r.mit_unterschrift ?? true, mitStempel: r.mit_stempel ?? true });
   const zugferd = await zugferdOption(r.erechnung_format, xml);
   const { brutto_je_position_zugferd: bruttoImZugferd } = await ladeRechnungEinstellungen();
@@ -110,10 +115,10 @@ export async function rechnungERechnungErzeugen(
     firma, ausSnapshot, erechnung: a.daten, bilder, zugferd, bruttoImZugferd,
   }));
   // A: sichtbare Anlage-Seiten — ZUGFeRD als JPEG (PDF/A-3b), Lesekopie unverändert angehängt.
-  if (ein) pdf = zugferd ? await zugferdMitBuendelSeiten(pdf, ein) : await pdfMitBuendelSeiten(pdf, ein);
+  pdf = await pdfMitAnlagen(pdf, ein, zugferd ? 'zugferd' : 'pdf');
   // ZUGFeRD: nur EINE Datei (das XML steckt im PDF).
   const dokument = await archiviereERechnungApi('rechnung', rechnungId, zugferd ? null : xml, pdf);
-  const hinweis = ein ? await einbettungFesthalten({ id: rechnungId, datum: r.datum }, ein) : null;
+  const hinweis = await anlagenEntscheidungFesthalten({ id: rechnungId, datum: r.datum }, ein, pdf.size);
   return { dokument, maengel, hinweis };
 }
 
@@ -125,10 +130,21 @@ export async function rechnungERechnungErzeugen(
  */
 export async function rechnungErstellen(
   rechnungId: string,
-  opt: { einbettung?: EinbettVorbereitung | null } = {},
+  opt: { anlagen?: AnlagenEntscheidung } = {},
 ): Promise<ErstellErgebnis> {
   const vp = await erechnungVorpruefung(rechnungId);
   if (vp && (vp.abbruch || hatFehler(vp.maengel))) return { art: 'blockiert', vorpruefung: vp };
+  // Anlagen einbetten: VOR jeder Änderung entscheiden (mit Anlagen oder
+  // ausdrücklich ohne). Gilt für jeden Aufrufer (Detailseite, Neue Rechnung …).
+  // PDF-Empfänger: die Datei entsteht erst bei „PDF generieren" — dort dieselbe Prüfung.
+  if (vp) {
+    try {
+      await verlangeAnlagenEntscheidung(rechnungId, opt.anlagen);
+    } catch (e) {
+      if (e instanceof AnlagenEntscheidungFehlt) return { art: 'anlagen_noetig', status: e.status, format: vp.format };
+      return { art: 'fehler', meldung: `Nichts erstellt — ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
 
   // Neue Belege: Layout mit Netto/Brutto je Position (Migration 125) — nur
   // beim Wechsel aus dem Entwurf. Wurde die Rechnung inzwischen anderswo

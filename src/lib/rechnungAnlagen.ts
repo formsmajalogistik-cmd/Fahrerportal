@@ -36,6 +36,13 @@ export function parseUmfang(v: unknown): AnlagenUmfang {
   };
 }
 
+/** Fehler „Tabelle/Spalte gibt es nicht" (Migration fehlt) — alles andere ist ein echter Fehler. */
+export function tabelleFehlt(e: { code?: string; message?: string } | null | undefined): boolean {
+  if (!e) return false;
+  return e.code === '42P01' || e.code === 'PGRST205' || e.code === '42703' || e.code === 'PGRST204'
+    || /does not exist|Could not find the (table|.*column)|schema cache/i.test(e.message ?? '');
+}
+
 let schema: Promise<boolean> | null = null;
 /** Ist Migration 123 eingespielt? (einmal je Sitzung) */
 export function anlagenSchemaVorhanden(): Promise<boolean> {
@@ -44,7 +51,10 @@ export function anlagenSchemaVorhanden(): Promise<boolean> {
       const { error } = await supabase.from('rechnung_anlagen').select('id').limit(1);
       if (!error) return true;
       schema = null;
-      return false;
+      // Nur „Tabelle fehlt" heißt: Funktion nicht eingerichtet. Jeder andere
+      // Fehler (Netz, Rechte …) darf NICHT als „keine Anlagen" gelten.
+      if (tabelleFehlt(error)) return false;
+      throw new Error(`Anlagen-Einstellung nicht prüfbar: ${error.message}`);
     })();
   }
   return schema;
@@ -73,23 +83,41 @@ export interface AnlagenStatus {
   wirksam: AnlagenModus;
   /** Warngrenze der Rechnungsdatei in MB (Standard 10). */
   grenzeMb: number;
+  /** Bestätigte Erstellungen „ohne Anlagen" (Migration 126; ohne: leer). */
+  verzicht: AnlagenVerzicht[];
 }
+export interface AnlagenVerzicht { id: string; grund: string; ausgelassen: AnlagenFehlend[]; erzeugt_am: string }
 
-/** null = Migration 123 fehlt (dann gibt es die Funktion nicht). */
+/**
+ * null = Migration 123 fehlt (dann gibt es die Funktion nicht). Jeder andere
+ * Fehler wird geworfen — nie still als „keine Anlagen" gewertet.
+ * Gilt für Hauptsitz und Niederlassungen (die Einstellung hängt am
+ * Auftraggeber, die Rechnung einer Niederlassung trägt dessen ID).
+ */
 export async function ladeAnlagenStatus(r: { id: string; auftraggeber_id: string | null }): Promise<AnlagenStatus | null> {
   if (!(await anlagenSchemaVorhanden())) return null;
   const agLaden = async () => {
     if (!r.auftraggeber_id) return null;
     const mit = await supabase.from('auftraggeber').select('anlagen_mit_rechnung, anlagen_umfang, anlagen_modus, anlagen_grenze_mb').eq('id', r.auftraggeber_id).maybeSingle();
     if (!mit.error) return mit.data;
+    if (!tabelleFehlt(mit.error)) throw new Error(`Anlagen-Einstellung des Auftraggebers nicht ladbar: ${mit.error.message}`);
     const ohne = await supabase.from('auftraggeber').select('anlagen_mit_rechnung, anlagen_umfang').eq('id', r.auftraggeber_id).maybeSingle();
+    if (ohne.error) throw new Error(`Anlagen-Einstellung des Auftraggebers nicht ladbar: ${ohne.error.message}`);
     return ohne.data;
   };
-  const [ag, wahl, vers] = await Promise.all([
+  const verzichtLaden = async (): Promise<AnlagenVerzicht[]> => {
+    const v = await supabase.from('rechnung_anlagen_verzicht').select('id, grund, ausgelassen, erzeugt_am').eq('rechnung_id', r.id).order('erzeugt_am', { ascending: false });
+    if (v.error) { if (tabelleFehlt(v.error)) return []; throw new Error(`Anlagen-Vermerke nicht ladbar: ${v.error.message}`); }
+    return (v.data ?? []) as unknown as AnlagenVerzicht[];
+  };
+  const [ag, wahl, vers, verzicht] = await Promise.all([
     agLaden(),
     supabase.from('rechnung_anlagen_wahl').select('senden').eq('rechnung_id', r.id).maybeSingle(),
     supabase.from('rechnung_anlagen').select('*').eq('rechnung_id', r.id).order('version', { ascending: false }),
+    verzichtLaden(),
   ]);
+  if (wahl.error) throw new Error(`Anlagen-Wahl der Rechnung nicht ladbar: ${wahl.error.message}`);
+  if (vers.error) throw new Error(`Anlagen der Rechnung nicht ladbar: ${vers.error.message}`);
   const a = (ag ?? null) as { anlagen_mit_rechnung?: boolean; anlagen_umfang?: unknown; anlagen_modus?: string | null; anlagen_grenze_mb?: number | null } | null;
   const modus = anlagenModusAus(a);
   const agAktiv = modus !== 'keine';
@@ -101,6 +129,7 @@ export async function ladeAnlagenStatus(r: { id: string; auftraggeber_id: string
     aktiv: wirksam !== 'keine', modus, wirksam,
     grenzeMb: Number(a?.anlagen_grenze_mb ?? 0) > 0 ? Number(a!.anlagen_grenze_mb) : STANDARD_GRENZE_MB,
     versionen: ((vers.data ?? []) as unknown as AnlagenVersion[]),
+    verzicht,
   };
 }
 
