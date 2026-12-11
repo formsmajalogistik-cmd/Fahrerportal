@@ -318,5 +318,21 @@ await pr('Temp-Pfad außerhalb _Versand/ oder mit .. abgelehnt (nichts geladen, 
   assert.equal((await rufe('erechnung-archivieren', { beleg: 'rechnung', id: 'r8', xml_base64: xmlFuer('Re_26/84'), pdf_base64: PDF, xml_temp_pfad: 'Maja-Logistik/x.xml' })).status, 400);
   assert.equal(geloescht.length, vorher);
 });
+await pr('Formular-Korrektur: „versionieren" behält vorhandene PDFs als _v1 (nur Admin, nur Formular-Ordner)', async () => {
+  const pf = 'Maja-Logistik/Formulare/2026-12/2026-12-09_HB-K_1_Uebergabe/Uebergabe_HB-K_1.pdf';
+  drive.set(pf, new Uint8Array(Buffer.from('%PDF-alt')));
+  const r = await rufe('versionieren', { paths: [pf, 'Maja-Logistik/Formulare/2026-12/x/gibtsnicht.pdf'] });
+  assert.equal(r.status, 200, JSON.stringify(r.out));
+  const v = r.out.versionen as Record<string, string | null>;
+  assert.equal(v[pf], 'Uebergabe_HB-K_1_v1.pdf');
+  assert.equal(v['Maja-Logistik/Formulare/2026-12/x/gibtsnicht.pdf'], null);
+  assert.ok(drive.has(pf.replace('.pdf', '_v1.pdf')) && !drive.has(pf), 'umbenannt, nicht gelöscht');
+  for (const bad of ['Maja-Logistik/Rechnungen/2026/Re_1.pdf', 'Maja-Logistik/Formulare/../Rechnungen/x.pdf', 'Maja-Logistik/Formulare/a/b.xml']) {
+    assert.equal((await rufe('versionieren', { paths: [bad] })).status, 400, bad);
+  }
+  rolle.wert = 'fahrer';
+  assert.equal((await rufe('versionieren', { paths: [pf] })).status, 403);
+  rolle.wert = 'admin';
+});
 console.log(`Server-Tests (Archiv): ${ok}/${ok + f} bestanden`);
 if (f) process.exitCode = 1;

@@ -27,6 +27,10 @@ interface Props {
    *                      PDF, und der Zeitstempel wird getrennt gepflegt.
    */
   modus?: 'final' | 'zwischenprotokoll';
+  /** Empfänger vorbelegen (z.B. „Korrigiertes Protokoll senden": wie beim ursprünglichen Versand). */
+  vorbelegtAn?: string[];
+  /** Vor den Betreff setzen (z.B. „Korrigiert: "). */
+  betreffPraefix?: string;
   onClose: () => void;
   onSent: () => void;
 }
@@ -129,7 +133,7 @@ function splitList(s: string): string[] {
  *   Checkboxen.
  */
 export function EingangSendEmailDialog({
-  formular, template, modus = 'final', onClose, onSent,
+  formular, template, modus = 'final', vorbelegtAn, betreffPraefix, onClose, onSent,
 }: Props) {
   const istZwischen = modus === 'zwischenprotokoll';
   const guard = useTestGuard();
@@ -261,9 +265,9 @@ export function EingangSendEmailDialog({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [template.id, formular.id, istZwischen]);
 
-  const [to, setTo] = useState<string[]>([]);
+  const [to, setTo] = useState<string[]>(() => vorbelegtAn ?? []);
   const [cc, setCc] = useState<string[]>([]);
-  const [subject, setSubject] = useState(initial.subject);
+  const [subject, setSubject] = useState(() => `${betreffPraefix ?? ''}${initial.subject}`);
   const [body, setBody] = useState(initial.body);
   const [attachments, setAttachments] = useState<AttachmentDraft[]>(initial.attachments);
   // Manuell hinzugefügte Dateien (nur für diesen Versand, kein Upload).

@@ -10,6 +10,7 @@ import { testDateiname } from '../../src/lib/erechnung';
 import { berechneSummenProUst } from '../../src/lib/rechnungsformat';
 import { BRUTTO_HINWEIS, bruttoHinweisNoetig, generateRechnungPdf, positionsBrutto } from '../../src/pages/admin/rechnungen/rechnungPdf';
 import { erkannteTeilArt, parsePdfTeile, teilDateiname } from '../../src/lib/pdfTeile';
+import { feldKorrigierbar, gleicherWert, korrekturGesperrtGrund, tourAbgleich } from '../../src/lib/formularKorrektur';
 import { FIRMENDATEN } from '../../src/lib/firmendaten';
 import { TEST_FIRMA, testrechnungen } from './testrechnungen';
 import { bildeERechnungGutschrift } from '../../src/lib/erechnung/ausRechnung';
@@ -611,6 +612,36 @@ test('Mehrzeiliger Einleitungstext: vollständig, umgebrochen, ohne Ersatzzeiche
       assert.ok(!text.includes('?'), `Layout ${layout}/${erechnung ? 'Lesekopie' : 'PDF'}: kein Ersatzzeichen`);
     }
   }
+});
+
+
+// ---------------------------------------------------------------- Migration 127
+test('Formular-Korrektur: Feldregel identisch mit der Server-Funktion (gleiche Fälle wie tools/db/127.test.sh)', () => {
+  const F = (id: string, type: string, label: string, korrigierbar?: boolean) => ({ id, type, label, ...(korrigierbar === undefined ? {} : { korrigierbar }) }) as never;
+  const ja = [F('kundenname', 'text', 'Kundenname'), F('uebergabe_adresse', 'address', 'Adresse Ziel'), F('abholort', 'text', 'Abholort'), F('notiz', 'text', 'Notiz', true)];
+  const nein = [F('kennzeichen', 'text', 'Kennzeichen', true), F('fin', 'text', 'FIN'), F('km_stand', 'number', 'km-Stand'), F('uebergabe_datum', 'date', 'Datum'),
+    F('bemerkung', 'text', 'Bemerkung'), F('sig_kunde', 'signature', 'Unterschrift Kunde', true), F('foto_front', 'photo', 'Foto', true), F('schaeden', 'damage_diagram', 'Schäden'),
+    F('adr_ohne', 'address', 'Rückführung', false), F('km', 'text', 'km'), F('vin_nr', 'text', 'VIN Nr'), F('uhr', 'text', 'Uhrzeit Übergabe')];
+  for (const f of ja) assert.equal(feldKorrigierbar(f), true, (f as { id: string }).id);
+  for (const f of nein) assert.equal(feldKorrigierbar(f), false, (f as { id: string }).id);
+  assert.ok(korrekturGesperrtGrund(F('kennzeichen', 'text', 'Kennzeichen', true))?.includes('nie'));
+  assert.equal(korrekturGesperrtGrund(F('kundenname', 'text', 'Kundenname')), null);
+});
+
+test('Formular-Korrektur: Tour-Abgleich nur, wenn die Tour noch die alten Werte hat (AB: Ziel, BC: Rückführung)', () => {
+  const alt = { kundenname: 'Mueler', uebergabe_adresse: { strasse: 'Weg 1', plz: '28195', stadt: 'Bremen' } };
+  const neu = { kundenname: 'Müller', uebergabe_adresse: { strasse: 'Weg 11', plz: '28195', stadt: 'Bremen' } };
+  const tour = { id: 't', eingang_id: 'f', eingang_id_bc: null, kundenname: 'Mueler', strasse_ziel: 'Weg 1', plz_ziel: '28195', ziel_stadt: 'Bremen', adresse_ziel: 'Weg 1, 28195 Bremen' };
+  const z = tourAbgleich({ formularId: 'f', alt, neu, tour });
+  assert.deepEqual(z.map((x) => x.key), ['ziel', 'kundenname']);
+  assert.equal(z[0].patch.strasse_ziel, 'Weg 11');
+  assert.equal(z[0].patch.adresse_ziel, 'Weg 11, 28195 Bremen');
+  // Tour hat schon andere Werte → nichts anbieten
+  assert.deepEqual(tourAbgleich({ formularId: 'f', alt, neu, tour: { ...tour, strasse_ziel: 'Anders 5', kundenname: 'X' } }).length, 0);
+  // BC-Formular: Übergabe → Rückführung
+  const bc = tourAbgleich({ formularId: 'f', alt, neu, tour: { id: 't', eingang_id: 'a', eingang_id_bc: 'f', strasse_rueckfuehrung: 'Weg 1', plz_rueckfuehrung: '28195', rueckfuehrung_stadt: 'Bremen' } });
+  assert.deepEqual(bc.map((x) => x.key), ['rueckfuehrung']);
+  assert.ok(gleicherWert({ strasse: ' Weg 1', plz: '28195', stadt: 'Bremen' }, { strasse: 'Weg 1', plz: '28195', stadt: 'Bremen ' }));
 });
 
 for (const f of faelle) {

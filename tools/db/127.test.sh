@@ -71,5 +71,7 @@ hat "Korrektur nicht direkt eintragbar" "$(q "insert into formular_korrekturen (
 hat "Verlauf unveränderlich" "$(q "update formular_korrekturen set grund = 'x'")" "unveränderlich"
 pr "Verlauf: Fahrer sieht nichts, Admin/Test lesen" "$(als $F "select count(*) from formular_korrekturen")|$(als $A "select count(*) from formular_korrekturen")|$(als $TE "select count(*) from formular_korrekturen")" "0|2|2"
 pr "Versions-Snapshot (107) mit Vorgang admin_korrektur" "$(q "select count(*) > 0 from formular_entwurf_versionen where formular_id='$F1' and vorgang='admin_korrektur'")" "t"
+pr "Tour-Änderungsprotokoll: Quelle formular_korrektur erlaubt, bisherige bleiben" "$(q "insert into tour_aenderungen (tour_id, feld, wert_alt, wert_neu, quelle) values ('$T1', 'kundenname', 'A', 'B', 'formular_korrektur') returning quelle" | head -1)|$(q "insert into tour_aenderungen (tour_id, feld, wert_alt, wert_neu, quelle) values ('$T1', 'kennzeichen', 'A', 'B', 'verknuepfung') returning quelle" | head -1)" "formular_korrektur|verknuepfung"
+hat "Unbekannte Quelle weiterhin abgelehnt" "$(q "insert into tour_aenderungen (tour_id, feld, quelle) values ('$T1', 'x', 'irgendwas')")" "check constraint"
 $P -d postgres -c "drop database if exists $DB" >/dev/null 2>&1
 exit $FEHLER

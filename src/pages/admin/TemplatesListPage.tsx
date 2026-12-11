@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { Spinner } from '../../components/Spinner';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { TemplateNewDialog } from './TemplateNewDialog';
+import { KorrekturVermerkEinstellung } from './KorrekturVermerkEinstellung';
 import { previewOneDrivePdf, triggerOneDriveDownload } from '../../lib/onedrive';
 import { formatDateTime } from '../../lib/touren';
 import { DownloadIcon, EyeIcon } from '../../components/icons';
@@ -334,6 +335,8 @@ export function TemplatesListPage() {
           onClose={() => setDeleting(null)}
         />
       )}
+
+      <KorrekturVermerkEinstellung />
     </div>
   );
 }

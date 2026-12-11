@@ -90,6 +90,8 @@ export function EingaengePage() {
   const [resending, setResending] = useState<Row | null>(null);
   /** Welche Vorlage der Versand-Dialog nutzt (final vs. Zwischenprotokoll). */
   const [resendModus, setResendModus] = useState<'final' | 'zwischenprotokoll'>('final');
+  /** „Korrigiertes Protokoll senden": Empfänger wie beim ursprünglichen Versand, Betreff mit Hinweis. */
+  const [resendKorrigiert, setResendKorrigiert] = useState<null | { an: string[] }>(null);
   /** Ansicht der eingereichten: nicht verknüpft (Standard) | ohne Tour erledigt | alle. */
   const [ansicht, setAnsicht] = useState<'offen' | 'ohne_tour' | 'alle'>('offen');
   const hideLinked = ansicht !== 'alle';
@@ -743,7 +745,12 @@ export function EingaengePage() {
             formular={r} template={tpl} vorbelegung={korrigierenFuer.vorbelegung ?? null} rueckgaengigVon={korrigierenFuer.rueckgaengigVon ?? null}
             onClose={() => { setKorrigierenFuer(null); reload(); }}
             onDone={(frisch) => setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, ...frisch, korrekturen: (x.korrekturen ?? 0) + 1 } : x)))}
-            onMailSenden={(frisch) => { setKorrigierenFuer(null); setResendModus('final'); setResending({ ...r, ...frisch }); }}
+            onMailSenden={(frisch) => {
+              const log = ((r.email_send_log ?? []) as unknown as EmailSendLogEntry[]).filter((e) => e.success && e.type !== 'zwischenprotokoll');
+              setKorrigierenFuer(null); setResendModus('final');
+              setResendKorrigiert({ an: log.at(-1)?.recipients ?? [] });
+              setResending({ ...r, ...frisch });
+            }}
           />
         );
       })()}
@@ -821,9 +828,12 @@ export function EingaengePage() {
             formular={resending}
             template={tpl}
             modus={resendModus}
-            onClose={() => setResending(null)}
+            vorbelegtAn={resendKorrigiert?.an}
+            betreffPraefix={resendKorrigiert ? 'Korrigiert: ' : undefined}
+            onClose={() => { setResending(null); setResendKorrigiert(null); }}
             onSent={() => {
               setResending(null);
+              setResendKorrigiert(null);
               setLinkToast(resendModus === 'zwischenprotokoll'
                 ? 'Zwischenprotokoll versendet.'
                 : 'E-Mail versendet.');

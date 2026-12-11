@@ -43,6 +43,8 @@ const LAEUFE = [
   ['anlagen-gesamtablauf', 'Anlagen Gesamtablauf: PDFs erzeugen → verknüpfen → einbetten → Neue Rechnung → Datei', ['light']],
   ['ohne-tour', 'Formular „ohne Tour erledigt" (Eingänge)', ['light']],
   ['ohne-tour', 'Formular „ohne Tour erledigt" mobil/dunkel', ['dark', 'mobil']],
+  ['formular-korrektur', 'Formular-Korrektur: Adressen/Kundenname (Eingänge)', ['light']],
+  ['formular-korrektur', 'Formular-Korrektur mobil/dunkel', ['dark', 'mobil']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],
   ['niederlassungen', 'Niederlassungen: Verwaltung (Admin) + Auftraggeber-Konto', ['light']],

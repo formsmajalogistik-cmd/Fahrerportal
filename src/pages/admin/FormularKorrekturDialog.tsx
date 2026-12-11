@@ -115,10 +115,12 @@ export function FormularKorrekturDialog({ formular, template, vorbelegung, rueck
     }
     // Feldvorschläge: korrigierte Adresse darf in den Pool; die alte bleibt (Hinweis).
     const poolHinweise: string[] = [];
+    const geaenderteFelder = aenderungen.filter((f) => f.type === 'address' && !!feldTypVon(f as FormField));
     try {
-      const geaenderteFelder = aenderungen.filter((f) => f.type === 'address' && f.vorschlaege?.enabled);
+      if (geaenderteFelder.length) await merkeAusFormular({ sections: [{ id: 'k', title: 'k', fields: geaenderteFelder }] } as FormularTemplate['schema'], neuWerte, false);
+    } catch { /* Vorschläge sind eine Eingabehilfe — kein Abbruch */ }
+    try {
       if (geaenderteFelder.length) {
-        await merkeAusFormular({ sections: [{ id: 'k', title: 'k', fields: geaenderteFelder }] } as FormularTemplate['schema'], neuWerte, false);
         for (const f of geaenderteFelder) {
           const alt = daten[f.id] as { strasse?: string } | undefined;
           const basis = feldTypVon(f as FormField);

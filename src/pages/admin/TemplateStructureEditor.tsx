@@ -3,6 +3,7 @@ import {
   getDamageDiagramSignedUrl, uploadDamageDiagramImage,
 } from '../../lib/damageDiagramStorage';
 import { makePageId } from '../../lib/formPages';
+import { feldKorrigierbar, korrekturGesperrtGrund, korrigierbarVorgabe } from '../../lib/formularKorrektur';
 import type {
   FieldType, FormField, FormPage, FormSchema, FormSection,
 } from '../../types/db';
@@ -452,6 +453,27 @@ function FieldEditor({
             Vom Fahrer änderbar
           </label>
         )}
+
+        {/* Nachträglich korrigierbar (Migration 127) — nur Text/Adresse.
+            Gesperrte Angaben (Kennzeichen, FIN, km, Datum, Unterschrift)
+            setzt der Server nie frei, auch wenn der Haken gesetzt wäre. */}
+        {(field.type === 'text' || field.type === 'address') && (() => {
+          const gesperrt = korrekturGesperrtGrund(field);
+          return (
+            <label className="inline-flex items-center gap-2 text-sm text-maja-ink" title={gesperrt ?? `Vorgabe: ${korrigierbarVorgabe(field) ? 'ja' : 'nein'}`}>
+              <input
+                type="checkbox" data-testid={`korrigierbar-${field.id}`}
+                className="h-4 w-4 rounded border-maja-navy/30 text-maja-navy"
+                checked={feldKorrigierbar(field)} disabled={!!gesperrt}
+                onChange={(e) => onChange({ korrigierbar: e.target.checked })}
+              />
+              Nachträglich korrigierbar
+              <span className="text-xs text-maja-muted">
+                {gesperrt ? '(nie)' : field.korrigierbar === undefined ? `(Vorgabe: ${korrigierbarVorgabe(field) ? 'ja' : 'nein'})` : ''}
+              </span>
+            </label>
+          );
+        })()}
 
         {/* Vorschläge gibt es nur noch für ADRESSFELDER — Straße, PLZ
             und Ort. Alles andere (Kennzeichen, Modelle, Namen, Freitext,
