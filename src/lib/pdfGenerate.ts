@@ -20,6 +20,7 @@ import {
 } from './onedrive';
 import { supabase } from './supabase';
 import type { Json } from '../types/supabase';
+import type { KorrekturVermerk } from './formularKorrektur';
 import { buildFormularFolder, pathForPdf, sicheresPfadSegment } from './onedrivePaths';
 import type {
   AusgefuelltesFormular, FieldMapping, FormSchema, FormularTemplate,
@@ -475,6 +476,34 @@ function signatureFit(
 }
 
 /**
+ * Korrekturvermerk (Migration 127): dezent, aber lesbar in der Fußzeile
+ * jeder Seite, auf der ein korrigiertes Feld steht. Das Protokoll wurde mit
+ * den alten Angaben unterschrieben — der Vermerk macht das sichtbar.
+ */
+function zeichneKorrekturVermerk(
+  seiten: PDFPage[], mapping: FieldMapping, vermerk: KorrekturVermerk,
+  font: Awaited<ReturnType<PDFDocument['embedFont']>>,
+): void {
+  const nummern = new Set<number>();
+  for (const [mapKey, entry] of Object.entries(mapping)) {
+    if (!vermerk.felder.has(baseFieldId(mapKey).split('.')[0])) continue;
+    const n = (entry as { page?: number }).page ?? 1;
+    nummern.add(Math.max(0, Math.min(n - 1, seiten.length - 1)));
+  }
+  const text = winAnsi(vermerk.text);
+  for (const i of nummern) {
+    const seite = seiten[i];
+    const { width } = seite.getSize();
+    let size = 7;
+    while (size > 5 && font.widthOfTextAtSize(text, size) > width - 40) size -= 0.25;
+    const w = font.widthOfTextAtSize(text, size);
+    const x = Math.max(20, (width - w) / 2);
+    seite.drawRectangle({ x: x - 3, y: 5, width: Math.min(w, width - 40) + 6, height: size + 5, color: rgb(1, 1, 1), opacity: 0.85 });
+    seite.drawText(text, { x, y: 8, size, font, color: rgb(0.3, 0.3, 0.3), maxWidth: width - 40 });
+  }
+}
+
+/**
  * Füllt eine PDF-Vorlage mit den Daten aus dem Formular und gibt die Bytes
  * zurück. `formularId` wird an den Foto-Download durchgereicht — der
  * /api/onedrive-Proxy verlangt für Fahrer eine formular_id.
@@ -485,6 +514,8 @@ export async function fillPdf(
   mapping: FieldMapping,
   data: Record<string, unknown>,
   formularId: string | null = null,
+  /** Nachträgliche Korrektur (Migration 127): Vermerk in der Fußzeile der Seiten mit korrigierten Feldern. */
+  vermerk: KorrekturVermerk | null = null,
 ): Promise<Uint8Array> {
   const pdf = await PDFDocument.load(templateBytes);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -808,6 +839,8 @@ export async function fillPdf(
     }
   }
 
+  if (vermerk) zeichneKorrekturVermerk(originalPages, mapping, vermerk, font);
+
   // Leere AcroForm-Felder der Vorlage raus — sonst legen Betrachter blaue
   // Kästen über die gezeichneten Einträge. Erst hier am Ende, damit auch
   // die per copyPages erzeugten Foto-Folgeseiten erfasst sind.
@@ -952,11 +985,12 @@ export function planePdfTeile(
 /** Ein Teil: Vorlage laden und füllen. Wirft bei jedem Fehler — nie still. */
 export async function fuellePdfTeil(
   template: FormularTemplate, formular: AusgefuelltesFormular, tplPdf: TemplatePdf,
+  vermerk: KorrekturVermerk | null = null,
 ): Promise<Uint8Array> {
   if (!tplPdf.path) throw new Error('Keine PDF-Datei hochgeladen');
   const tplBytes = await fetchPdfBytes(tplPdf.path);
   if (!tplBytes) throw new Error(`PDF-Vorlage nicht ladbar (${tplPdf.path})`);
-  return await fillPdf(tplBytes, template.schema, tplPdf.field_mapping ?? {}, formular.daten, formular.id);
+  return await fillPdf(tplBytes, template.schema, tplPdf.field_mapping ?? {}, formular.daten, formular.id, vermerk);
 }
 
 /** Dateiname + OneDrive-Pfad eines Einzel-PDFs. */
@@ -969,6 +1003,24 @@ export function pdfTeilZiel(folder: string, tplPdf: TemplatePdf, daten: Record<s
 export function gesamtPdfZiel(folder: string, ersteVorlage: TemplatePdf, daten: Record<string, unknown>) {
   const filename = resolveFilename(ersteVorlage.filename_pattern, daten, `${ersteVorlage.id}_gesamt`);
   return { filename, onedrive_path: pathForPdf(folder, filename) };
+}
+
+/**
+ * Pfade, die eine Neuerzeugung beschreiben würde (Gesamt-PDF bzw. Einzel-
+ * PDFs, dazu _Protokoll/_Belege) — für „vorher als _vN sichern" bei der
+ * Formular-Korrektur (Migration 127). Gleiche Regeln wie pdfJobs.
+ */
+export function neuerzeugungsZiele(template: FormularTemplate, formular: AusgefuelltesFormular): string[] {
+  const folder = formularOrdner(template, formular);
+  const plan = planePdfTeile(template, formular).filter((t) => t.status === 'offen');
+  if (plan.length === 0) return [];
+  if (!template.pdfs_zusammenfuehren) {
+    const einzeln = plan.map((t) => pdfTeilZiel(folder, t.pdf, formular.daten).onedrive_path);
+    return [...new Set(einzeln)];
+  }
+  const g = gesamtPdfZiel(folder, plan[0].pdf, formular.daten);
+  const arten = new Set(plan.map((t) => pdfTeilArt(t.pdf, template.schema)).filter((a) => ABGELEGTE_TEIL_ARTEN.includes(a)));
+  return [g.onedrive_path, ...[...arten].map((a) => pathForPdf(folder, teilDateiname(g.filename, a)))];
 }
 
 /** Virtueller TemplatePdf-Eintrag der Gesamt-PDF (für pdf_paths / E-Mail). */
@@ -1058,6 +1110,8 @@ export async function generateAndUploadFormPdfs(
   resetPhotoCache();
   const vorgeladen = await prefetchFormPhotos(formular.daten, formular.id);
   console.info(`[generateAndUploadFormPdfs] ${vorgeladen} Bild(er) vorgeladen`);
+  // Korrekturvermerk (Migration 127) — null, wenn nie korrigiert oder ohne Leserecht (Fahrer).
+  const vermerk = await (await import('./formularKorrektur')).ladeKorrekturVermerk(formular, template.schema);
   const generated: GeneratedPdf[] = [];
   const mergeParts: Array<{ tplPdf: TemplatePdf; bytes: Uint8Array }> = [];
   const einzelTeile: Array<{ tplPdf: TemplatePdf; bytes: Uint8Array; filename: string; onedrive_path: string }> = [];
@@ -1070,7 +1124,7 @@ export async function generateAndUploadFormPdfs(
     }
     let out: Uint8Array;
     try {
-      out = await fuellePdfTeil(template, formular, tplPdf);
+      out = await fuellePdfTeil(template, formular, tplPdf, vermerk);
     } catch (err) {
       console.error(`[generateAndUploadFormPdfs] ${tplPdf.id}: FILL-FAIL`, err);
       continue;
@@ -1209,6 +1263,8 @@ export async function generateAndUploadZwischenprotokoll(
   /** Auswahl aus der Zwischenprotokoll-Vorlage: NUR diese Vorlagen kommen
    *  ins Protokoll — in Template-Reihenfolge. `undefined` = alle gemappten. */
   pdfIds?: string[],
+  /** Korrekturvermerk (Migration 127) */
+  vermerk: KorrekturVermerk | null = null,
 ): Promise<{ path: string; erstellt_am: string; filename: string; teile: number }> {
   const filterSet = pdfIds && pdfIds.length > 0 ? new Set(pdfIds) : null;
   const allPdfs = (template.pdfs ?? []).filter(
@@ -1258,7 +1314,7 @@ export async function generateAndUploadZwischenprotokoll(
     }
     let filled: Uint8Array;
     try {
-      filled = await fillPdf(tplBytes, template.schema, tplPdf.field_mapping ?? {}, formular.daten, formular.id);
+      filled = await fillPdf(tplBytes, template.schema, tplPdf.field_mapping ?? {}, formular.daten, formular.id, vermerk);
     } catch (err) {
       console.log('[ZP] Generierung je Vorlage',
         { vorlage: tplPdf.id, status: 'fill-fehler', fehler: String(err) });

@@ -24,6 +24,7 @@
 
 import { supabase } from './supabase';
 import { uploadToOneDrive } from './onedrive';
+import { ladeKorrekturVermerk } from './formularKorrektur';
 import {
   formularOrdner, fuehrePdfsZusammen, fuellePdfTeil, gesamtPdfEintrag, gesamtPdfZiel,
   generatedToPdfPaths, pdfTeilZiel, planePdfTeile, prefetchFormPhotos, resetPhotoCache,
@@ -241,6 +242,8 @@ async function ablauf({ template, formular, neu, onUpdate }: {
   }, PULS_MS);
 
   try {
+    // Korrekturvermerk (Migration 127): null = nie korrigiert / kein Leserecht.
+    const vermerk = await ladeKorrekturVermerk(formular, template.schema);
     const folder = formularOrdner(template, formular);
     const vorlagen = new Map((template.pdfs ?? []).map((p) => [p.id, p]));
     resetPhotoCache();
@@ -254,7 +257,7 @@ async function ablauf({ template, formular, neu, onUpdate }: {
       try {
         if (!tplPdf) throw new Error('PDF-Vorlage gibt es im Template nicht mehr');
         const t0 = performance.now();
-        const bytes = await fuellePdfTeil(template, formular, tplPdf);
+        const bytes = await fuellePdfTeil(template, formular, tplPdf, vermerk);
         if (merge) {
           await teilAblegen(job.id, teil.pdf_id, bytes);
           neuerTeil = { ...teil, status: 'fertig', fehler: null };
@@ -287,7 +290,7 @@ async function ablauf({ template, formular, neu, onUpdate }: {
           let b = await teilHolen(job.id, p.id);
           if (!b) {
             diagnose('pdf_teil_neu_fuer_merge', { formular: formular.id, teil: p.id }, 'pdf');
-            b = await fuellePdfTeil(template, formular, p);
+            b = await fuellePdfTeil(template, formular, p, vermerk);
           }
           bytesListe.push(b);
         }

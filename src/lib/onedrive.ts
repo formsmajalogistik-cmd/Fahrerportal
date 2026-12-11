@@ -306,6 +306,21 @@ export async function listeOneDriveOrdner(folder: string): Promise<Array<{ name:
   return j.items ?? [];
 }
 
+/**
+ * Vorhandene Formular-PDFs als <name>_vN.pdf behalten (vor der Neuerzeugung
+ * nach einer Korrektur, Migration 127). Nichts wird überschrieben oder
+ * gelöscht. Liefert je Pfad den neuen Namen der alten Fassung (null = gab es nicht).
+ */
+export async function versioniereFormularPdfs(paths: string[]): Promise<Record<string, string | null>> {
+  if (paths.length === 0) return {};
+  const resp = await fetchWithAuthRetry('/api/onedrive?action=versionieren', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths }), timeoutMs: 60_000,
+  });
+  const j = await resp.json().catch(() => ({})) as { versionen?: Record<string, string | null>; error?: string };
+  if (!resp.ok || !j.versionen) throw new Error(j.error ?? `Alte Fassungen konnten nicht gesichert werden (${resp.status})`);
+  return j.versionen;
+}
+
 export async function downloadFromOneDrive(
   path: string, opts?: { formularId?: string | null; tourDokumentId?: string | null },
 ): Promise<Blob> {

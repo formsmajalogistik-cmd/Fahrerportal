@@ -348,4 +348,15 @@ create policy fk_lesen on public.formular_korrekturen for select using (public.i
 revoke insert, update, delete on public.formular_korrekturen from authenticated;
 grant select on public.formular_korrekturen to authenticated;
 
+-- Tour-Änderungsprotokoll: Quelle „formular_korrektur" (Übernahme einer
+-- Formular-Korrektur in die verknüpfte Tour — nur mit Haken).
+do $$ begin
+  if to_regclass('public.tour_aenderungen') is not null
+     and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'tour_aenderungen' and column_name = 'quelle') then
+    alter table public.tour_aenderungen drop constraint if exists tour_aenderungen_quelle_check;
+    alter table public.tour_aenderungen add constraint tour_aenderungen_quelle_check
+      check (quelle in ('auftraggeber', 'verknuepfung', 'aufteilung', 'zuweisung', 'formular_korrektur'));
+  end if;
+end $$;
+
 notify pgrst, 'reload schema';

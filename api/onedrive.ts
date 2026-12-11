@@ -16,6 +16,7 @@
 //   erechnung-archivieren POST body: { beleg, id, xml_base64?, pdf_base64 }
 //                  (nur Admin; legt XML + PDF-Lesekopie unveränderlich ab)
 //
+// versionieren   POST body: { paths[] }  vorhandene Formular-PDFs als _vN behalten (Admin)
 // upload mit { versionieren: true }: existiert die Datei schon, wird sie
 // vorher zu <name>_vN.<ext> umbenannt statt überschrieben.
 //
@@ -289,6 +290,25 @@ export default async function handler(req: Req, res: Res) {
         }));
       }
       res.status(200).json({ ok: true, dateien });
+      return;
+    }
+
+    // ---- VERSIONIEREN (Formular-Korrektur, Migration 127) ----------
+    // Vorhandene Formular-PDFs vor der Neuerzeugung als <name>_vN.pdf
+    // behalten — nichts wird überschrieben oder gelöscht. Nur Admin,
+    // nur Formular-/Zwischenprotokoll-Ordner.
+    if (action === 'versionieren') {
+      if (user.role !== 'admin') throw new HttpError(403, 'Nur Admins.');
+      const paths = Array.isArray(body.paths) ? body.paths.filter((x): x is string => typeof x === 'string') : [];
+      if (paths.length === 0 || paths.length > 30) throw new HttpError(400, 'paths: 1–30 Pfade erforderlich');
+      for (const p of paths) {
+        if (istUnsichererPfad(p) || !(p.startsWith('Maja-Logistik/Formulare/') || p.startsWith('Maja-Logistik/Zwischenprotokolle/')) || !p.toLowerCase().endsWith('.pdf')) {
+          throw new HttpError(400, `Ungültiger Pfad: ${p.slice(0, 120)}`);
+        }
+      }
+      const versionen: Record<string, string | null> = {};
+      for (const p of paths) versionen[p] = await alteVersionAblegen(p);
+      res.status(200).json({ ok: true, versionen });
       return;
     }
 

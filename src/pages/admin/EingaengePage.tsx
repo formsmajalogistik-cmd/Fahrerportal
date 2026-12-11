@@ -1,6 +1,9 @@
 import { verweigerteUnterschriften } from '../../lib/unterschrift';
 import { BelegeSendenDialog } from './BelegeSendenDialog';
 import { OhneTourDialog, OhneTourHinweis } from './OhneTourDialog';
+import { FormularKorrekturDialog } from './FormularKorrekturDialog';
+import { KorrekturVerlaufDialog } from './KorrekturVerlaufDialog';
+import { korrigierbareFelder, ladeKorrekturen } from '../../lib/formularKorrektur';
 import { ladeOhneTour, suchText, type OhneTourInfo } from '../../lib/formularOhneTour';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -51,6 +54,8 @@ interface Row extends AusgefuelltesFormular {
   tour?: { id: string; tour_id: string | null } | null;
   /** „Ohne Tour erledigt" (Migration 127) oder null. */
   ohneTour?: OhneTourInfo | null;
+  /** Anzahl nachträglicher Korrekturen (Migration 127). */
+  korrekturen?: number;
   zwischenprotokoll_url: string | null;
   zwischenprotokoll_erstellt_am: string | null;
 }
@@ -95,6 +100,10 @@ export function EingaengePage() {
   const [ohneTourDialog, setOhneTourDialog] = useState<null | { ids: string[]; titel: string | null }>(null);
   /** Migration 127 eingespielt? */
   const [ohneTourVerfuegbar, setOhneTourVerfuegbar] = useState(false);
+  /** Formular-Korrektur (Migration 127) */
+  const [korrekturVerfuegbar, setKorrekturVerfuegbar] = useState(false);
+  const [korrigierenFuer, setKorrigierenFuer] = useState<null | { id: string; vorbelegung?: Record<string, unknown>; rueckgaengigVon?: number }>(null);
+  const [verlaufFuer, setVerlaufFuer] = useState<string | null>(null);
   /** Kurzmeldung unten; mit `hinweise` als Kasten mit Schließen-Knopf. */
   const [linkToastRoh, setLinkToast] = useState<string | { kopf: string; hinweise: string[] } | null>(null);
   const linkToast = typeof linkToastRoh === 'string' ? { kopf: linkToastRoh, hinweise: [] } : linkToastRoh;
@@ -188,14 +197,18 @@ export function EingaengePage() {
     }
     // „Ohne Tour erledigt" (Migration 127) — fehlt die Migration, bleibt alles wie bisher.
     let ohneTour = new Map<string, OhneTourInfo>();
+    const korrZahl = new Map<string, number>();
     if (isAdmin) {
       try {
         const o = await ladeOhneTour(ids);
         setOhneTourVerfuegbar(o.verfuegbar);
         ohneTour = o.map;
+        const k = await ladeKorrekturen(ids);
+        setKorrekturVerfuegbar(k !== null);
+        for (const x of k ?? []) korrZahl.set(x.formular_id, (korrZahl.get(x.formular_id) ?? 0) + 1);
       } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     }
-    const withTours = pageRows.map((r) => ({ ...r, tour: tourMap.get(r.id) ?? null, ohneTour: ohneTour.get(r.id) ?? null }));
+    const withTours = pageRows.map((r) => ({ ...r, tour: tourMap.get(r.id) ?? null, ohneTour: ohneTour.get(r.id) ?? null, korrekturen: korrZahl.get(r.id) ?? 0 }));
     setRows((prev) => (reset ? withTours : [...prev, ...withTours]));
     setHasMore(pageRows.length === PAGE_SIZE);
     if (reset) setLoading(false); else setLoadingMore(false);
@@ -642,6 +655,9 @@ export function EingaengePage() {
               selected={r.status === 'draft' ? selectedDrafts.has(r.id) : selectedOffen.has(r.id)}
               onToggleSelected={() => (r.status === 'draft' ? toggleDraftSelected(r.id) : toggleOffenSelected(r.id))}
               ohneTourVerfuegbar={ohneTourVerfuegbar}
+              korrekturVerfuegbar={korrekturVerfuegbar}
+              onKorrigieren={() => { void handleSeen(r); setKorrigierenFuer({ id: r.id }); }}
+              onKorrekturVerlauf={() => setVerlaufFuer(r.id)}
               onOhneTour={() => setOhneTourDialog({ ids: [r.id], titel: summarizeEingang(r).kennzeichen ?? r.template?.name ?? null })}
               onOhneTourEntfernt={() => {
                 setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, ohneTour: null } : x)));
@@ -712,6 +728,38 @@ export function EingaengePage() {
           onSaved={() => { void reloadRow(belegeFuer.id); }}
         />
       )}
+
+      {korrigierenFuer && isAdmin && (() => {
+        const r = rows.find((x) => x.id === korrigierenFuer.id);
+        const t = r?.template;
+        if (!r || !t) return null;
+        const tpl: FormularTemplate = {
+          id: t.id, name: t.name ?? '', schema: (t.schema as FormularTemplate['schema']) ?? { sections: [] }, pdfs: t.pdfs ?? [],
+          email_config: t.email_config ?? null, sichtbar: true, ist_einmalig: false, archiviert: false, archiviert_am: null,
+          pdfs_zusammenfuehren: t.pdfs_zusammenfuehren ?? false,
+        };
+        return (
+          <FormularKorrekturDialog
+            formular={r} template={tpl} vorbelegung={korrigierenFuer.vorbelegung ?? null} rueckgaengigVon={korrigierenFuer.rueckgaengigVon ?? null}
+            onClose={() => { setKorrigierenFuer(null); reload(); }}
+            onDone={(frisch) => setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, ...frisch, korrekturen: (x.korrekturen ?? 0) + 1 } : x)))}
+            onMailSenden={(frisch) => { setKorrigierenFuer(null); setResendModus('final'); setResending({ ...r, ...frisch }); }}
+          />
+        );
+      })()}
+
+      {verlaufFuer && isAdmin && (() => {
+        const r = rows.find((x) => x.id === verlaufFuer);
+        if (!r) return null;
+        return (
+          <KorrekturVerlaufDialog
+            formularId={r.id} titel={summarizeEingang(r).kennzeichen ?? r.template?.name ?? 'Formular'}
+            schema={(r.template?.schema as FormularTemplate['schema']) ?? { sections: [] }}
+            onClose={() => setVerlaufFuer(null)}
+            onRueckgaengig={(werte, version) => { setVerlaufFuer(null); setKorrigierenFuer({ id: r.id, vorbelegung: werte, rueckgaengigVon: version }); }}
+          />
+        );
+      })()}
 
       {ohneTourDialog && isAdmin && (
         <OhneTourDialog
@@ -949,6 +997,9 @@ interface CardProps {
   ohneTourVerfuegbar: boolean;
   onOhneTour: () => void;
   onOhneTourEntfernt: () => void;
+  korrekturVerfuegbar: boolean;
+  onKorrigieren: () => void;
+  onKorrekturVerlauf: () => void;
 }
 
 function EingangCard({
@@ -957,7 +1008,10 @@ function EingangCard({
   onSeen, onView, onRegenerate, onBelege, onBelegeSenden, onLink, onResendEmail, onSendZwischen,
   onDelete, onZwischenChanged, onUebertragen, onVersionen, onZuweisen, onOriginal, onRueckgaengig,
   pdfJob, onPdfFortsetzen, ohneTourVerfuegbar, onOhneTour, onOhneTourEntfernt,
+  korrekturVerfuegbar, onKorrigieren, onKorrekturVerlauf,
 }: CardProps) {
+  const kannKorrigieren = useMemo(() => korrekturVerfuegbar && row.status === 'submitted'
+    && korrigierbareFelder((row.template?.schema as FormularTemplate['schema']) ?? null).length > 0, [korrekturVerfuegbar, row.status, row.template?.schema]);
   const summary = useMemo(() => summarizeEingang(row), [row]);
   // Über ALLE Beleg-Sektionen des Templates prüfen — ein Template kann
   // mehrere dynamic_photos-Felder haben.
@@ -1037,6 +1091,13 @@ function EingangCard({
               <span className="inline-flex rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">
                 Verknüpft{row.tour.tour_id ? ` · ${row.tour.tour_id}` : ''}
               </span>
+            )}
+            {isAdmin && (row.korrekturen ?? 0) > 0 && (
+              <button type="button" data-testid="badge-korrigiert" onClick={onKorrekturVerlauf}
+                      className="inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800 dark:!bg-violet-900/50 dark:!text-violet-100"
+                      title="Angaben nachträglich korrigiert — Verlauf anzeigen">
+                korrigiert{(row.korrekturen ?? 0) > 1 ? ` (${row.korrekturen})` : ''}
+              </button>
             )}
             {isAdmin && row.ohneTour && !row.tour && (
               <span data-testid="badge-ohne-tour" title={row.ohneTour.notiz ?? undefined}
@@ -1186,6 +1247,17 @@ function EingangCard({
           {isAdmin && row.status === 'submitted' && !row.tour && (
             <button type="button" onClick={onLink} className="btn-primary text-sm">
               Mit Tour verknüpfen
+            </button>
+          )}
+          {isAdmin && kannKorrigieren && (
+            <button type="button" onClick={onKorrigieren} className="text-xs font-medium text-maja-accent hover:underline"
+                    title="Adressen oder Kundenname nachträglich korrigieren (im Einverständnis der Beteiligten)">
+              Angaben korrigieren
+            </button>
+          )}
+          {isAdmin && (row.korrekturen ?? 0) > 0 && (
+            <button type="button" onClick={onKorrekturVerlauf} className="text-xs font-medium text-maja-accent hover:underline">
+              Korrektur-Verlauf ({row.korrekturen})
             </button>
           )}
           {isAdmin && ohneTourVerfuegbar && row.status === 'submitted' && !row.tour && !row.ohneTour && (

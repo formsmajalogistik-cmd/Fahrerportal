@@ -105,6 +105,12 @@ export interface FormField {
     enabled: boolean;
     feld_typ?: string;
   };
+  /**
+   * Nachträglich korrigierbar (Migration 127) — nur Text-/Adressfelder.
+   * Ohne Angabe: Adressfelder und Kundenname ja, sonst nein. Kennzeichen,
+   * FIN, km, Datum/Uhrzeit und Unterschriften nie (serverseitig erzwungen).
+   */
+  korrigierbar?: boolean;
 }
 
 export interface FormSection {
