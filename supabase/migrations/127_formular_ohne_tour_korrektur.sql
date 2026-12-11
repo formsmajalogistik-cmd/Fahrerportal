@@ -350,13 +350,34 @@ grant select on public.formular_korrekturen to authenticated;
 
 -- Tour-Änderungsprotokoll: Quelle „formular_korrektur" (Übernahme einer
 -- Formular-Korrektur in die verknüpfte Tour — nur mit Haken).
-do $$ begin
-  if to_regclass('public.tour_aenderungen') is not null
-     and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'tour_aenderungen' and column_name = 'quelle') then
-    alter table public.tour_aenderungen drop constraint if exists tour_aenderungen_quelle_check;
-    alter table public.tour_aenderungen add constraint tour_aenderungen_quelle_check
-      check (quelle in ('auftraggeber', 'verknuepfung', 'aufteilung', 'zuweisung', 'formular_korrektur'));
+-- Die Liste wird NICHT neu vorgegeben, sondern ERWEITERT: alle bisher
+-- erlaubten Werte (aus der bestehenden Prüfregel, z.B. 112/114/120/121)
+-- und alle bereits vorhandenen Werte bleiben erlaubt. Gibt es keine
+-- Prüfregel, wird keine angelegt (dann ist ohnehin alles erlaubt).
+do $$
+declare
+  v_def text;
+  v_liste text;
+begin
+  if to_regclass('public.tour_aenderungen') is null
+     or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'tour_aenderungen' and column_name = 'quelle') then
+    return;
   end if;
+  select pg_get_constraintdef(c.oid) into v_def
+    from pg_constraint c
+   where c.conname = 'tour_aenderungen_quelle_check' and c.conrelid = 'public.tour_aenderungen'::regclass;
+  if v_def is null then return; end if;
+  if v_def like '%''formular_korrektur''%' then return; end if;   -- schon erweitert
+  select string_agg(quote_literal(w), ', ' order by w) into v_liste
+    from (
+      select (regexp_matches(v_def, '''([^'']+)''', 'g'))[1] as w
+      union
+      select distinct quelle from public.tour_aenderungen where quelle is not null
+      union
+      select 'formular_korrektur'
+    ) x;
+  alter table public.tour_aenderungen drop constraint tour_aenderungen_quelle_check;
+  execute format('alter table public.tour_aenderungen add constraint tour_aenderungen_quelle_check check (quelle in (%s))', v_liste);
 end $$;
 
 notify pgrst, 'reload schema';

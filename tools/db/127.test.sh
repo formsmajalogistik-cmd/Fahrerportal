@@ -24,6 +24,10 @@ F1=$(q "insert into ausgefuellte_formulare (template_id, fahrer_id, daten, statu
 F2=$(q "insert into ausgefuellte_formulare (template_id, fahrer_id, daten, status) values ('$TPL', '$FID', '{\"kennzeichen\":\"HB-B 2\"}', 'submitted') returning id" | head -1)
 F3=$(q "insert into ausgefuellte_formulare (template_id, fahrer_id, daten, status) values ('$TPL', '$FID', '{}', 'draft') returning id" | head -1)
 vorher=$(q "select md5(string_agg(to_jsonb(a)::text, '|' order by id)) from ausgefuellte_formulare a")
+# Produktionsstand nachbilden: Prüfregel wie nach Migration 121 und vorhandene Einträge mit späteren Quellen
+T0=$(q "insert into touren (start_stadt, ziel_stadt, auftraggeber_id, fahrer_id, startdatum, enddatum) values ('Kiel','Lübeck','$AGID','$FID','2026-12-01','2026-12-01') returning id" | head -1)
+q "alter table tour_aenderungen drop constraint if exists tour_aenderungen_quelle_check; alter table tour_aenderungen add constraint tour_aenderungen_quelle_check check (quelle in ('auftraggeber','verknuepfung','aufteilung','zuweisung','auslagen','leerfahrt','intern','kennzeichen'))" >/dev/null
+q "insert into tour_aenderungen (tour_id, feld, quelle) values ('$T0','a','kennzeichen'), ('$T0','b','leerfahrt'), ('$T0','c','intern'), ('$T0','d','auslagen')" >/dev/null
 for i in 1 2; do out=$($P -d $DB -v ON_ERROR_STOP=1 -f $M/127_formular_ohne_tour_korrektur.sql 2>&1 | grep ERROR); pr "Migration 127 (Lauf $i)" "$out" ""; done
 pr "Bestand unverändert (neue Spalte NULL)" "$(q "select md5(string_agg((to_jsonb(a) - 'daten_original')::text, '|' order by id)) from ausgefuellte_formulare a")|$(q "select count(*) from ausgefuellte_formulare where daten_original is not null")" "$vorher|0"
 
@@ -72,6 +76,8 @@ hat "Verlauf unveränderlich" "$(q "update formular_korrekturen set grund = 'x'"
 pr "Verlauf: Fahrer sieht nichts, Admin/Test lesen" "$(als $F "select count(*) from formular_korrekturen")|$(als $A "select count(*) from formular_korrekturen")|$(als $TE "select count(*) from formular_korrekturen")" "0|2|2"
 pr "Versions-Snapshot (107) mit Vorgang admin_korrektur" "$(q "select count(*) > 0 from formular_entwurf_versionen where formular_id='$F1' and vorgang='admin_korrektur'")" "t"
 pr "Tour-Änderungsprotokoll: Quelle formular_korrektur erlaubt, bisherige bleiben" "$(q "insert into tour_aenderungen (tour_id, feld, wert_alt, wert_neu, quelle) values ('$T1', 'kundenname', 'A', 'B', 'formular_korrektur') returning quelle" | head -1)|$(q "insert into tour_aenderungen (tour_id, feld, wert_alt, wert_neu, quelle) values ('$T1', 'kennzeichen', 'A', 'B', 'verknuepfung') returning quelle" | head -1)" "formular_korrektur|verknuepfung"
+pr "Bestehende Quellen (121: kennzeichen, leerfahrt, intern, auslagen …) bleiben erlaubt" "$(for w in kennzeichen leerfahrt intern auslagen aufteilung zuweisung auftraggeber; do q "insert into tour_aenderungen (tour_id, feld, quelle) values ('$T0', 'x', '$w') returning quelle" | head -1; done | tr '\n' ',')" "kennzeichen,leerfahrt,intern,auslagen,aufteilung,zuweisung,auftraggeber,"
+pr "Bestand im Protokoll unverändert" "$(q "select count(*) from tour_aenderungen where tour_id='$T0' and feld in ('a','b','c','d')")" "4"
 hat "Unbekannte Quelle weiterhin abgelehnt" "$(q "insert into tour_aenderungen (tour_id, feld, quelle) values ('$T1', 'x', 'irgendwas')")" "check constraint"
 $P -d postgres -c "drop database if exists $DB" >/dev/null 2>&1
 exit $FEHLER
