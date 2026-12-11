@@ -1,5 +1,7 @@
 import { verweigerteUnterschriften } from '../../lib/unterschrift';
 import { BelegeSendenDialog } from './BelegeSendenDialog';
+import { OhneTourDialog, OhneTourHinweis } from './OhneTourDialog';
+import { ladeOhneTour, suchText, type OhneTourInfo } from '../../lib/formularOhneTour';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { displayName } from '../../lib/names';
@@ -47,6 +49,8 @@ interface Row extends AusgefuelltesFormular {
     | null;
   /** Verknüpfte Tour (oder null). */
   tour?: { id: string; tour_id: string | null } | null;
+  /** „Ohne Tour erledigt" (Migration 127) oder null. */
+  ohneTour?: OhneTourInfo | null;
   zwischenprotokoll_url: string | null;
   zwischenprotokoll_erstellt_am: string | null;
 }
@@ -68,7 +72,7 @@ export function EingaengePage() {
   // Filter macht die Sicht realistisch wie bei einem echten Fahrer.
   const testFahrerScope = isTestUser && effectiveRole === 'fahrer'
     ? testScopedFahrerIds : null;
-  const { markEingangSeen } = useEingaengeNotifications();
+  const { markEingangSeen, aktualisieren: zaehlerAktualisieren } = useEingaengeNotifications();
   const [rows, setRows] = useState<Row[]>([]);
   const rowsRef = useRef<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,7 +85,16 @@ export function EingaengePage() {
   const [resending, setResending] = useState<Row | null>(null);
   /** Welche Vorlage der Versand-Dialog nutzt (final vs. Zwischenprotokoll). */
   const [resendModus, setResendModus] = useState<'final' | 'zwischenprotokoll'>('final');
-  const [hideLinked, setHideLinked] = useState(true);
+  /** Ansicht der eingereichten: nicht verknüpft (Standard) | ohne Tour erledigt | alle. */
+  const [ansicht, setAnsicht] = useState<'offen' | 'ohne_tour' | 'alle'>('offen');
+  const hideLinked = ansicht !== 'alle';
+  /** Freitext-Suche über die geladenen Eingänge (Kennzeichen, Kunde, Fahrer, Template, Tour, Notiz …). */
+  const [suche, setSuche] = useState('');
+  /** Mehrfachauswahl „ohne Tour erledigen" (nicht verknüpfte eingereichte). */
+  const [selectedOffen, setSelectedOffen] = useState<Set<string>>(new Set());
+  const [ohneTourDialog, setOhneTourDialog] = useState<null | { ids: string[]; titel: string | null }>(null);
+  /** Migration 127 eingespielt? */
+  const [ohneTourVerfuegbar, setOhneTourVerfuegbar] = useState(false);
   /** Kurzmeldung unten; mit `hinweise` als Kasten mit Schließen-Knopf. */
   const [linkToastRoh, setLinkToast] = useState<string | { kopf: string; hinweise: string[] } | null>(null);
   const linkToast = typeof linkToastRoh === 'string' ? { kopf: linkToastRoh, hinweise: [] } : linkToastRoh;
@@ -173,11 +186,20 @@ export function EingaengePage() {
         }
       }
     }
-    const withTours = pageRows.map((r) => ({ ...r, tour: tourMap.get(r.id) ?? null }));
+    // „Ohne Tour erledigt" (Migration 127) — fehlt die Migration, bleibt alles wie bisher.
+    let ohneTour = new Map<string, OhneTourInfo>();
+    if (isAdmin) {
+      try {
+        const o = await ladeOhneTour(ids);
+        setOhneTourVerfuegbar(o.verfuegbar);
+        ohneTour = o.map;
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    }
+    const withTours = pageRows.map((r) => ({ ...r, tour: tourMap.get(r.id) ?? null, ohneTour: ohneTour.get(r.id) ?? null }));
     setRows((prev) => (reset ? withTours : [...prev, ...withTours]));
     setHasMore(pageRows.length === PAGE_SIZE);
     if (reset) setLoading(false); else setLoadingMore(false);
-  }, [statusFilter, cutoffIso, testFahrerScope]);
+  }, [statusFilter, cutoffIso, testFahrerScope, isAdmin]);
 
   // Gesamtzahlen für die Tab-Badges — via COUNT (head), nicht durch
   // Laden aller Zeilen. Respektiert das Zeitfenster.
@@ -233,13 +255,27 @@ export function EingaengePage() {
   }, [isAdmin, markEingangSeen]);
 
   const visibleRows = useMemo(() => {
+    const q = suche.trim().toLowerCase();
     return rows.filter((r) => {
-      // Status-Filter: bei "submitted" weiterhin auch hideLinked.
+      // Status-Filter: bei "submitted" zusätzlich die Ansicht
+      // (nicht verknüpft / ohne Tour erledigt / alle).
       if (statusFilter !== 'alle' && r.status !== statusFilter) return false;
-      if (statusFilter === 'submitted' && hideLinked && r.tour) return false;
+      if (statusFilter === 'submitted' && ansicht === 'offen' && (r.tour || r.ohneTour)) return false;
+      if (statusFilter === 'submitted' && ansicht === 'ohne_tour' && !r.ohneTour) return false;
+      if (q) {
+        const sm = summarizeEingang(r);
+        const text = suchText([sm.kennzeichen, sm.kundenname, sm.fin, sm.adresseUebernahme, sm.adresseUebergabe,
+          displayName(r.fahrer?.user ?? null), r.template?.name, r.tour?.tour_id, r.ohneTour ? `ohne tour erledigt ${r.ohneTour.notiz ?? ''}` : null]);
+        if (!text.includes(q)) return false;
+      }
       return true;
     });
-  }, [rows, hideLinked, statusFilter]);
+  }, [rows, ansicht, statusFilter, suche]);
+  const offenRows = useMemo(() => rows.filter((r) => r.status === 'submitted' && !r.tour && !r.ohneTour), [rows]);
+  const ohneTourCount = useMemo(() => rows.filter((r) => r.status === 'submitted' && r.ohneTour).length, [rows]);
+  function toggleOffenSelected(id: string) {
+    setSelectedOffen((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  }
 
   const draftRows = useMemo(() => rows.filter((r) => r.status === 'draft'), [rows]);
 
@@ -435,16 +471,11 @@ export function EingaengePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {statusFilter === 'submitted' && linkedCount > 0 && (
-            <label className="flex items-center gap-2 text-sm text-maja-ink">
-              <input
-                type="checkbox"
-                className="h-4 w-4 rounded border-maja-navy/30 text-maja-navy focus:ring-maja-accent"
-                checked={hideLinked}
-                onChange={(e) => setHideLinked(e.target.checked)}
-              />
-              Verknüpfte ausblenden ({linkedCount})
-            </label>
+          {isAdmin && (
+            <input
+              id="eingang-suche" type="search" className="input w-56 py-1.5 text-sm" placeholder="Suchen (Kennzeichen, Kunde, Fahrer …)"
+              aria-label="Eingänge durchsuchen" value={suche} onChange={(e) => setSuche(e.target.value)}
+            />
           )}
           <button
             type="button"
@@ -515,6 +546,44 @@ export function EingaengePage() {
         </div>
       )}
 
+      {/* Ansicht der eingereichten Formulare */}
+      {isAdmin && statusFilter === 'submitted' && (
+        <div className="flex flex-wrap items-center gap-1" data-testid="eingang-ansicht">
+          {([
+            { id: 'offen' as const, label: 'Nicht verknüpft', cnt: offenRows.length },
+            ...(ohneTourVerfuegbar ? [{ id: 'ohne_tour' as const, label: 'Ohne Tour erledigt', cnt: ohneTourCount }] : []),
+            { id: 'alle' as const, label: 'Alle eingereichten', cnt: rows.filter((r) => r.status === 'submitted').length },
+          ]).map((opt) => (
+            <button
+              key={opt.id} type="button" aria-pressed={ansicht === opt.id}
+              onClick={() => { setAnsicht(opt.id); setSelectedOffen(new Set()); }}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                ansicht === opt.id ? 'bg-maja-accent text-white' : 'border border-maja-navy/15 bg-white text-maja-navy hover:bg-maja-light dark:bg-slate-800 dark:text-slate-100'
+              }`}
+            >
+              {opt.label} ({opt.cnt}){opt.id === 'alle' && linkedCount > 0 ? ` · ${linkedCount} verknüpft` : ''}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Mehrfachauswahl: ohne Tour erledigen */}
+      {isAdmin && ohneTourVerfuegbar && statusFilter === 'submitted' && ansicht === 'offen' && offenRows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-maja-navy/10 bg-maja-light/40 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800/60">
+          <span className="text-maja-muted">
+            {selectedOffen.size > 0 ? `${selectedOffen.size} ausgewählt` : 'Formulare ohne Tour (Tests, Sonderfälle) auswählen und erledigen'}
+          </span>
+          <button
+            type="button" data-testid="bulk-ohne-tour"
+            disabled={selectedOffen.size === 0}
+            onClick={() => setOhneTourDialog({ ids: [...selectedOffen], titel: null })}
+            className="rounded-md border border-maja-navy/20 bg-white px-3 py-1 text-xs font-medium text-maja-navy hover:bg-maja-light disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-800 dark:text-slate-100"
+          >
+            Ausgewählte ohne Tour erledigen
+          </button>
+        </div>
+      )}
+
       {/* Bulk-Aktionen für Entwürfe */}
       {isAdmin && statusFilter === 'draft' && draftRows.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-maja-navy/10 bg-maja-light/40 px-3 py-2 text-sm">
@@ -549,9 +618,13 @@ export function EingaengePage() {
 
       {visibleRows.length === 0 ? (
         <div className="card p-6 text-sm text-maja-muted">
-          {hideLinked && rows.length > 0
-            ? 'Alle Eingänge sind bereits mit Touren verknüpft.'
-            : 'Noch keine Formulare erfasst.'}
+          {suche.trim()
+            ? 'Keine Treffer für die Suche (in den geladenen Eingängen — ggf. Zeitraum „Alle" wählen).'
+            : statusFilter === 'submitted' && ansicht === 'ohne_tour'
+              ? 'Keine Formulare „ohne Tour erledigt".'
+              : hideLinked && rows.length > 0
+                ? 'Alle Eingänge sind verknüpft oder ohne Tour erledigt.'
+                : 'Noch keine Formulare erfasst.'}
         </div>
       ) : (
         <ul className="space-y-3">
@@ -564,9 +637,17 @@ export function EingaengePage() {
                 || (pdfJobs[r.id]?.status === 'laeuft' && !beanspruchungAbgelaufen(pdfJobs[r.id]))}
               pdfJob={pdfJobs[r.id] ?? null}
               onPdfFortsetzen={(neu) => { void handleSeen(r); void regeneratePdfs(r, neu); }}
-              selectable={statusFilter === 'draft' && r.status === 'draft'}
-              selected={selectedDrafts.has(r.id)}
-              onToggleSelected={() => toggleDraftSelected(r.id)}
+              selectable={(statusFilter === 'draft' && r.status === 'draft')
+                || (ohneTourVerfuegbar && statusFilter === 'submitted' && ansicht === 'offen' && r.status === 'submitted' && !r.tour && !r.ohneTour)}
+              selected={r.status === 'draft' ? selectedDrafts.has(r.id) : selectedOffen.has(r.id)}
+              onToggleSelected={() => (r.status === 'draft' ? toggleDraftSelected(r.id) : toggleOffenSelected(r.id))}
+              ohneTourVerfuegbar={ohneTourVerfuegbar}
+              onOhneTour={() => setOhneTourDialog({ ids: [r.id], titel: summarizeEingang(r).kennzeichen ?? r.template?.name ?? null })}
+              onOhneTourEntfernt={() => {
+                setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, ohneTour: null } : x)));
+                setLinkToast('Markierung entfernt — das Formular steht wieder unter „nicht verknüpft".');
+                window.setTimeout(() => setLinkToast(null), 4000);
+              }}
               onSeen={() => void handleSeen(r)}
               onView={() => setViewing(r.id)}
               onRegenerate={() => { void handleSeen(r); void regeneratePdfs(r); }}
@@ -629,6 +710,22 @@ export function EingaengePage() {
           schema={(belegeFuer.template?.schema as FormularTemplate['schema']) ?? null}
           onClose={() => setBelegeFuer(null)}
           onSaved={() => { void reloadRow(belegeFuer.id); }}
+        />
+      )}
+
+      {ohneTourDialog && isAdmin && (
+        <OhneTourDialog
+          ids={ohneTourDialog.ids}
+          titel={ohneTourDialog.titel}
+          onClose={() => setOhneTourDialog(null)}
+          onDone={(n) => {
+            setOhneTourDialog(null);
+            setSelectedOffen(new Set());
+            setLinkToast(n === 0 ? 'Nichts markiert (bereits verknüpft oder erledigt).' : `${n} Formular${n === 1 ? '' : 'e'} ohne Tour erledigt.`);
+            window.setTimeout(() => setLinkToast(null), 4000);
+            void zaehlerAktualisieren();
+            reload();
+          }}
         />
       )}
 
@@ -848,6 +945,10 @@ interface CardProps {
   /** Ursprüngliches (übertragenes) Formular ansehen. */
   onOriginal: (id: string) => void;
   onRueckgaengig: () => void;
+  /** Migration 127 eingespielt? */
+  ohneTourVerfuegbar: boolean;
+  onOhneTour: () => void;
+  onOhneTourEntfernt: () => void;
 }
 
 function EingangCard({
@@ -855,7 +956,7 @@ function EingangCard({
   selectable, selected, onToggleSelected,
   onSeen, onView, onRegenerate, onBelege, onBelegeSenden, onLink, onResendEmail, onSendZwischen,
   onDelete, onZwischenChanged, onUebertragen, onVersionen, onZuweisen, onOriginal, onRueckgaengig,
-  pdfJob, onPdfFortsetzen,
+  pdfJob, onPdfFortsetzen, ohneTourVerfuegbar, onOhneTour, onOhneTourEntfernt,
 }: CardProps) {
   const summary = useMemo(() => summarizeEingang(row), [row]);
   // Über ALLE Beleg-Sektionen des Templates prüfen — ein Template kann
@@ -937,6 +1038,12 @@ function EingangCard({
                 Verknüpft{row.tour.tour_id ? ` · ${row.tour.tour_id}` : ''}
               </span>
             )}
+            {isAdmin && row.ohneTour && !row.tour && (
+              <span data-testid="badge-ohne-tour" title={row.ohneTour.notiz ?? undefined}
+                    className="inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700 dark:!bg-slate-700 dark:!text-slate-100">
+                Ohne Tour erledigt
+              </span>
+            )}
             {verweigert.length > 0 && (
               <span data-testid="badge-unterschrift-verweigert"
                     title={verweigert.map((x) => `${x.label}${x.wert.anmerkung ? ` (${x.wert.anmerkung})` : ''}`).join(', ')}
@@ -986,6 +1093,10 @@ function EingangCard({
             )}
           </dl>
 
+          {isAdmin && row.ohneTour && !row.tour && (
+            <OhneTourHinweis info={row.ohneTour} formularId={row.id} onEntfernt={onOhneTourEntfernt} />
+          )}
+
           {isAdmin && row.pdf_status === 'fehlgeschlagen' && (
             <div role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               <strong>PDFs konnten nicht automatisch generiert werden.</strong>{' '}
@@ -1019,7 +1130,7 @@ function EingangCard({
                 className="h-4 w-4 rounded border-maja-navy/30 text-maja-navy"
                 checked={selected}
                 onChange={onToggleSelected}
-                aria-label="Entwurf auswählen"
+                aria-label={row.status === 'draft' ? 'Entwurf auswählen' : 'Formular auswählen'}
               />
               Auswählen
             </label>
@@ -1075,6 +1186,12 @@ function EingangCard({
           {isAdmin && row.status === 'submitted' && !row.tour && (
             <button type="button" onClick={onLink} className="btn-primary text-sm">
               Mit Tour verknüpfen
+            </button>
+          )}
+          {isAdmin && ohneTourVerfuegbar && row.status === 'submitted' && !row.tour && !row.ohneTour && (
+            <button type="button" onClick={onOhneTour} className="text-xs font-medium text-maja-accent hover:underline"
+                    title={'Gehört zu keiner Tour (Test, Sonderfall) — aus „nicht verknüpft“ nehmen'}>
+              Ohne Tour erledigt
             </button>
           )}
           {isAdmin && tpl

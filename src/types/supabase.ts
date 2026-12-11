@@ -984,6 +984,30 @@ export type Database = {
         Update: { senden?: boolean };
         Relationships: [];
       };
+      // Migration 127 — „ohne Tour erledigt" (nur Admin, Schreiben nur per RPC).
+      formular_ohne_tour: {
+        Row: { formular_id: string; notiz: string | null; gesetzt_am: string; gesetzt_von: string | null; gesetzt_von_name: string | null };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      formular_ohne_tour_protokoll: {
+        Row: { id: string; formular_id: string; aktion: 'erledigt' | 'entfernt' | 'verknuepft'; notiz: string | null; tour_id: string | null; wer: string | null; wer_name: string | null; wann: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      // Migration 127 — Korrekturen abgeschickter Formulare (unveränderlich).
+      formular_korrekturen: {
+        Row: {
+          id: string; formular_id: string; version: number; aenderungen: Json; felder: string[]; grund: string;
+          einverstaendnis_von: string; einverstaendnis_datum: string; rueckgaengig_von: number | null;
+          erzeugt_am: string; erzeugt_von: string | null; erzeugt_von_name: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       // Migration 126 — „ohne Anlagen erstellt" (unveränderlich, nur Admin).
       rechnung_anlagen_verzicht: {
         Row: { id: string; rechnung_id: string; grund: string; ausgelassen: Json; erzeugt_am: string; erzeugt_von: string | null };
@@ -1252,6 +1276,7 @@ export type Database = {
           uebertragen_von_id: string | null;
           daten_geaendert_am: string | null;
           daten_vorgang: string | null;
+          daten_original: Json | null;
           daten_app_modus: string | null;
           daten_client_stand: string | null;
           bearbeiter_version: number;
@@ -2744,6 +2769,23 @@ export type Database = {
       formular_daten_admin_setzen: {
         Args: { p_formular_id: string; p_daten: Json; p_vorgang: string; p_als_entwurf?: boolean };
         Returns: Json;
+      };
+      // Migration 127
+      formular_ohne_tour_setzen: {
+        Args: { p_ids: string[]; p_notiz?: string | null };
+        Returns: number;
+      };
+      formular_ohne_tour_entfernen: {
+        Args: { p_id: string };
+        Returns: boolean;
+      };
+      formular_korrigieren: {
+        Args: { p_formular_id: string; p_werte: Json; p_grund: string; p_einverstaendnis_von: string; p_einverstaendnis_datum: string; p_rueckgaengig_von?: number | null };
+        Returns: Json;
+      };
+      formular_feld_korrigierbar: {
+        Args: { p_schema: Json; p_feld: string };
+        Returns: boolean;
       };
       tour_aufteilen: {
         Args: { p_tour_id: string; p_optionen: Json };

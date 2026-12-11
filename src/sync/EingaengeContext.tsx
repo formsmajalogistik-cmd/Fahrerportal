@@ -23,6 +23,8 @@ interface EingaengeContextValue {
   markAllSeen: () => Promise<void>;
   /** Markiert einen einzelnen Eingang als gesehen (bei echter Admin-Interaktion). */
   markEingangSeen: (id: string) => Promise<void>;
+  /** Zähler neu laden (z.B. nach „ohne Tour erledigt", das gesehen_am serverseitig setzt). */
+  aktualisieren: () => Promise<void>;
 }
 
 const EingaengeContext = createContext<EingaengeContextValue | undefined>(undefined);
@@ -136,8 +138,8 @@ export function EingaengeProvider({ children }: { children: ReactNode }) {
   }, [isAdmin]);
 
   const value = useMemo(
-    () => ({ unseen, pulse, markAllSeen, markEingangSeen }),
-    [unseen, pulse, markAllSeen, markEingangSeen],
+    () => ({ unseen, pulse, markAllSeen, markEingangSeen, aktualisieren: refresh }),
+    [unseen, pulse, markAllSeen, markEingangSeen, refresh],
   );
 
   return <EingaengeContext.Provider value={value}>{children}</EingaengeContext.Provider>;
