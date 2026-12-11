@@ -7,7 +7,7 @@
 // Datenbank die Markierung selbst (mit Protokoll). Nur Admin (RLS/RPC).
 
 import { supabase } from './supabase';
-import { tabelleFehlt } from './rechnungAnlagen';
+import { tabelleFehlt } from './dbFehler';
 
 export interface OhneTourInfo {
   formular_id: string;

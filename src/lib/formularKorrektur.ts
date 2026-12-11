@@ -15,7 +15,7 @@
 // als eigene Version in formular_korrekturen. Rückgängig = neue Korrektur.
 
 import { supabase } from './supabase';
-import { tabelleFehlt } from './rechnungAnlagen';
+import { tabelleFehlt } from './dbFehler';
 import { composeAdresse } from './adresse';
 import { summarizeEingang, type AdresseTeile } from './eingangData';
 import type { AusgefuelltesFormular, FormField, FormSchema } from '../types/db';

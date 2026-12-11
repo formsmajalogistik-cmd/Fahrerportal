@@ -36,12 +36,8 @@ export function parseUmfang(v: unknown): AnlagenUmfang {
   };
 }
 
-/** Fehler „Tabelle/Spalte gibt es nicht" (Migration fehlt) — alles andere ist ein echter Fehler. */
-export function tabelleFehlt(e: { code?: string; message?: string } | null | undefined): boolean {
-  if (!e) return false;
-  return e.code === '42P01' || e.code === 'PGRST205' || e.code === '42703' || e.code === 'PGRST204'
-    || /does not exist|Could not find the (table|.*column)|schema cache/i.test(e.message ?? '');
-}
+export { tabelleFehlt } from './dbFehler';
+import { tabelleFehlt } from './dbFehler';
 
 let schema: Promise<boolean> | null = null;
 /** Ist Migration 123 eingespielt? (einmal je Sitzung) */
