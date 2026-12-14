@@ -7,8 +7,9 @@ import { computeTourStatus, formatDate, tourTitel } from '../../lib/touren';
 import { auftraggeberAnzeige, niederlassungenVorhanden } from '../../lib/niederlassungen';
 import { useStandorte } from '../../lib/useStandorte';
 import {
-  naechstliegendZuerst, zeitfensterGrenzen, zeitfensterOrFilter, type Zeitfenster,
+  zeitfensterGrenzen, zeitfensterOrFilter, type Zeitfenster,
 } from '../../lib/tourZeitfenster';
+import { neuesteZuerst, sortiereNeuesteZuerst } from '../../lib/tourSortierung';
 
 interface Props {
   onClose: () => void;
@@ -117,19 +118,16 @@ export function TourPickerDialog({ onClose, onPick, zeitfenster, titel, beschrei
         let rueckfall = false;
 
         if (!fensterAktiv && !serverSuche) {
-          const { data, error: err } = await supabase
-            .from('touren').select(sel)
-            .order('startdatum', { ascending: false, nullsFirst: false })
+          const { data, error: err } = await neuesteZuerst(supabase
+            .from('touren').select(sel))
             .limit(150);
           if (err) fehler = err.message;
           else ergebnis = (data as unknown as PickRow[]) ?? [];
         } else if (!serverSuche) {
           const { von, bis } = zeitfensterGrenzen(new Date(), { tageZurueck, tageVoraus });
-          const { data, error: err } = await supabase
+          const { data, error: err } = await neuesteZuerst(supabase
             .from('touren').select(sel)
-            .or(zeitfensterOrFilter(von, bis))
-            .order('enddatum', { ascending: false, nullsFirst: false })
-            .order('id')
+            .or(zeitfensterOrFilter(von, bis)))
             .limit(500);
           if (err) fehler = err.message;
           else ergebnis = (data as unknown as PickRow[]) ?? [];
@@ -148,8 +146,8 @@ export function TourPickerDialog({ onClose, onPick, zeitfenster, titel, beschrei
           }
           if (!rpcErr) {
             if (liste.length > 0) {
-              const { data, error: err } = await supabase
-                .from('touren').select(sel).in('id', liste);
+              const { data, error: err } = await neuesteZuerst(supabase
+                .from('touren').select(sel).in('id', liste));
               if (err) fehler = err.message;
               else ergebnis = (data as unknown as PickRow[]) ?? [];
             }
@@ -158,9 +156,8 @@ export function TourPickerDialog({ onClose, onPick, zeitfenster, titel, beschrei
             // wie früher in den jüngsten Touren suchen — und das sagen.
             console.warn('[TourPickerDialog] Suche über RPC nicht verfügbar — Rückfall', rpcErr);
             rueckfall = true;
-            const { data, error: err } = await supabase
-              .from('touren').select(sel)
-              .order('enddatum', { ascending: false, nullsFirst: false })
+            const { data, error: err } = await neuesteZuerst(supabase
+              .from('touren').select(sel))
               .limit(500);
             if (err) fehler = err.message;
             else {
@@ -172,7 +169,8 @@ export function TourPickerDialog({ onClose, onPick, zeitfenster, titel, beschrei
 
         if (cancelled) return;
         if (fehler) setError(fehler);
-        setRows(fensterAktiv ? naechstliegendZuerst(ergebnis, new Date()) : ergebnis);
+        // Einheitlich: neueste zuerst (Startdatum, dann Tour-ID) — auch im Zeitfenster.
+        setRows(sortiereNeuesteZuerst(ergebnis));
         setSuchRueckfall(rueckfall);
         setLoading(false);
       })();
@@ -243,10 +241,12 @@ export function TourPickerDialog({ onClose, onPick, zeitfenster, titel, beschrei
                         <span className="font-medium text-maja-ink">{tourTitel(t)}</span>
                       </div>
                       <div className="mt-1 text-xs text-maja-muted">
-                        {displayName(t.fahrer?.user ?? null) || '—'}
-                        {' · '}{t.auf_eis && !t.startdatum ? 'ohne Termin' : formatDate(t.startdatum)}
-                        {t.enddatum && t.startdatum && t.enddatum.slice(0, 10) !== t.startdatum.slice(0, 10)
-                          && <> – {formatDate(t.enddatum)}</>}
+                        <span className="font-medium text-maja-ink tabular-nums" data-testid="tour-datum">
+                          {t.auf_eis && !t.startdatum ? 'ohne Termin' : formatDate(t.startdatum)}
+                          {t.enddatum && t.startdatum && t.enddatum.slice(0, 10) !== t.startdatum.slice(0, 10)
+                            && <> – {formatDate(t.enddatum)}</>}
+                        </span>
+                        {' · '}{displayName(t.fahrer?.user ?? null) || '—'}
                         {(t.kennzeichen ?? []).length > 0 && <> · {(t.kennzeichen ?? []).join(', ')}</>}
                         {t.auftraggeber?.name && <> · {auftraggeberAnzeige(standorte, t.auftraggeber_id, t.niederlassung_id, t.auftraggeber.name)}</>}
                       </div>

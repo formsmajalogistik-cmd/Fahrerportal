@@ -154,8 +154,10 @@ export function AddTourPositionDialog({
         return query
           .gte('enddatum', dateFrom)
           .lte('enddatum', dateTo)
-          .order('enddatum', { ascending: true })
-          .order('id', { ascending: true })
+          // Einheitlich: neueste zuerst (Startdatum, dann Tour-ID).
+          .order('startdatum', { ascending: false, nullsFirst: false })
+          .order('tour_id', { ascending: false, nullsFirst: false })
+          .order('id', { ascending: false })
           .range(v, b);
       });
       if (cancelled) return;
@@ -356,7 +358,12 @@ export function AddTourPositionDialog({
                         )}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-maja-muted">
-                        {t.enddatum && <span>{formatDate(t.enddatum)}</span>}
+                        {(t.startdatum || t.enddatum) && (
+                          <span className="font-medium text-maja-ink tabular-nums" data-testid="tour-datum">
+                            {formatDate(t.startdatum ?? t.enddatum)}
+                            {t.startdatum && t.enddatum && t.enddatum.slice(0, 10) !== t.startdatum.slice(0, 10) && <> – {formatDate(t.enddatum)}</>}
+                          </span>
+                        )}
                         {(t.kennzeichen ?? []).length > 0 && (
                           <span>{(t.kennzeichen ?? []).join(', ')}</span>
                         )}

@@ -320,7 +320,7 @@ function VorschauPanel({ def, w }: { def: VorlageDef; w: VorlageWerte }) {
         if (!ab) { setRechnungen(liste); setWahl(liste[0]?.id ?? ''); }
       } else {
         const { data } = await supabase.from('touren').select('id, tour_id, start_stadt, ziel_stadt, startdatum')
-          .order('startdatum', { ascending: false, nullsFirst: false }).limit(40);
+          .order('startdatum', { ascending: false, nullsFirst: false }).order('tour_id', { ascending: false, nullsFirst: false }).limit(40);
         const liste = (data ?? []) as TourAuswahl[];
         if (!ab) { setTouren(liste); setWahl(liste[0]?.id ?? ''); }
       }

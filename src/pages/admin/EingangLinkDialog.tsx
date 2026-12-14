@@ -159,7 +159,8 @@ export function EingangLinkDialog({ formular, onClose, onLinked }: Props) {
         `)
         .or('eingang_id.is.null,and(tourenart.in.(ABA,ABC),eingang_id_bc.is.null)')
         .order('startdatum', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false });
+        .order('tour_id', { ascending: false, nullsFirst: false })
+        .order('id', { ascending: false });
       if (trefferIds) {
         q = q.in('id', trefferIds.length ? trefferIds : ['00000000-0000-0000-0000-000000000000']);
       } else if (!showAll) {
@@ -654,8 +655,10 @@ export function EingangLinkDialog({ formular, onClose, onLinked }: Props) {
                             )}
                           </div>
                           <div className="mt-1 text-xs text-maja-muted">
-                            {displayName(t.fahrer?.user ?? null) || '—'}
-                            {t.startdatum && <> · {formatDate(t.startdatum)}</>}
+                            {t.startdatum
+                              ? <span className="font-medium text-maja-ink tabular-nums" data-testid="tour-datum">{formatDate(t.startdatum)}</span>
+                              : <span>ohne Termin</span>}
+                            {' · '}{displayName(t.fahrer?.user ?? null) || '—'}
                             {t.km_gesamt != null && <> · {formatKm(t.km_gesamt)}</>}
                             {(t.kennzeichen ?? []).length > 0 && <> · {(t.kennzeichen ?? []).join(', ')}</>}
                           </div>

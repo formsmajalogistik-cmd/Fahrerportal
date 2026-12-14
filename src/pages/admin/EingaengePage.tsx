@@ -5,6 +5,7 @@ import { FormularKorrekturDialog } from './FormularKorrekturDialog';
 import { KorrekturVerlaufDialog } from './KorrekturVerlaufDialog';
 import { korrigierbareFelder, ladeKorrekturen } from '../../lib/formularKorrektur';
 import { ladeOhneTour, suchText, type OhneTourInfo } from '../../lib/formularOhneTour';
+import { abschlussZeit, ladeOffeneEingaenge } from '../../lib/eingaengeOffen';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { displayName } from '../../lib/names';
@@ -64,6 +65,15 @@ interface Row extends AusgefuelltesFormular {
 // Seite, ältere via "Mehr laden". Default-Zeitfenster begrenzt zusätzlich
 // die Datenmenge. Filter (Status, Zeitraum) laufen server-seitig im Query.
 const PAGE_SIZE = 25;
+/** Spalten der Liste (ohne Template — das kommt je nach Weg dazu). */
+const LISTEN_SPALTEN = `
+  id, fahrer_id, template_id, daten, status, created_at, gesehen_am, daten_geaendert_am,
+  uebertragen_von_id, uebertragen_auf_id,
+  zwischenprotokoll_url, zwischenprotokoll_erstellt_am,
+  pdf_paths, pdf_status, pdf_fehler, email_send_log, email_versendet_am,
+  zwischenprotokoll_status, zwischenprotokoll_fehler,
+  zwischenprotokoll_versendet_am,
+  fahrer:fahrer_id (user_id, user:user_id (email, vorname, nachname))`;
 const DATE_WINDOW_DAYS = 90;
 
 interface EingangCounts { alle: number; submitted: number; draft: number }
@@ -80,6 +90,8 @@ export function EingaengePage() {
   const { markEingangSeen, aktualisieren: zaehlerAktualisieren } = useEingaengeNotifications();
   const [rows, setRows] = useState<Row[]>([]);
   const rowsRef = useRef<Row[]>([]);
+  /** Anzahl der seitenweise geladenen Zeilen (Offset für „Mehr laden“). */
+  const seitenZahlRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -141,19 +153,14 @@ export function EingaengePage() {
    * Status + Zeitfenster filtern server-seitig.
    */
   const load = useCallback(async (reset: boolean) => {
-    const offset = reset ? 0 : rowsRef.current.length;
+    // Offset nur über die seitenweise geladenen Zeilen (die vollständige
+    // Gruppe „nicht verknüpft" zählt nicht mit).
+    const offset = reset ? 0 : seitenZahlRef.current;
     if (reset) setLoading(true); else setLoadingMore(true);
     setError(null);
     let q = supabase
       .from('ausgefuellte_formulare')
-      .select(`
-        id, fahrer_id, template_id, daten, status, created_at, gesehen_am,
-        uebertragen_von_id, uebertragen_auf_id,
-        zwischenprotokoll_url, zwischenprotokoll_erstellt_am,
-        pdf_paths, pdf_status, pdf_fehler, email_send_log, email_versendet_am,
-        zwischenprotokoll_status, zwischenprotokoll_fehler,
-        zwischenprotokoll_versendet_am,
-        fahrer:fahrer_id (user_id, user:user_id (email, vorname, nachname)),
+      .select(`${LISTEN_SPALTEN},
         template:template_id (id, name, pdfs, schema, email_config, pdfs_zusammenfuehren)
       `)
       // Auf ein anderes Template übertragene Originale nicht in der Liste —
@@ -178,17 +185,35 @@ export function EingaengePage() {
       if (reset) setLoading(false); else setLoadingMore(false);
       return;
     }
-    const pageRows = (data as unknown as Row[]) ?? [];
+    const seitenRows = (data as unknown as Row[]) ?? [];
+    seitenZahlRef.current = offset + seitenRows.length;
+    // Admin: ALLE abgeschlossenen, nicht verknüpften Formulare zusätzlich —
+    // serverseitig gefiltert, unabhängig von Alter/Seite (lib/eingaengeOffen).
+    let gruppe: Row[] = [];
+    if (reset && isAdmin && !testFahrerScope && statusFilter !== 'draft') {
+      try {
+        gruppe = (await ladeOffeneEingaenge<Row>(LISTEN_SPALTEN)).rows;
+      } catch (e) {
+        setError(`Nicht verknüpfte Formulare konnten nicht vollständig geladen werden: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const seitenIds = new Set(seitenRows.map((r) => r.id));
+    const pageRows = [...gruppe.filter((r) => !seitenIds.has(r.id)), ...seitenRows];
     // Verknüpfte Touren je Eingang nachladen (nur für die geladene Seite).
     const ids = pageRows.map((r) => r.id);
     const tourMap = new Map<string, { id: string; tour_id: string | null }>();
     if (ids.length > 0) {
-      const idList = ids.map((id) => `"${id}"`).join(',');
-      const { data: tdata } = await supabase
-        .from('touren')
-        .select('id, tour_id, eingang_id, eingang_id_bc')
-        .or(`eingang_id.in.(${idList}),eingang_id_bc.in.(${idList})`);
-      for (const t of tdata ?? []) {
+      // In Blöcken — die vollständige Gruppe kann viele IDs enthalten (URL-Länge).
+      const tdata: Array<{ id: string; tour_id: string | null; eingang_id: string | null; eingang_id_bc: string | null }> = [];
+      for (let i = 0; i < ids.length; i += 100) {
+        const idList = ids.slice(i, i + 100).map((id) => `"${id}"`).join(',');
+        const { data: td } = await supabase
+          .from('touren')
+          .select('id, tour_id, eingang_id, eingang_id_bc')
+          .or(`eingang_id.in.(${idList}),eingang_id_bc.in.(${idList})`);
+        tdata.push(...(td ?? []));
+      }
+      for (const t of tdata) {
         if (t.eingang_id && ids.includes(t.eingang_id)) {
           tourMap.set(t.eingang_id, { id: t.id, tour_id: t.tour_id });
         }
@@ -211,8 +236,12 @@ export function EingaengePage() {
       } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     }
     const withTours = pageRows.map((r) => ({ ...r, tour: tourMap.get(r.id) ?? null, ohneTour: ohneTour.get(r.id) ?? null, korrekturen: korrZahl.get(r.id) ?? 0 }));
-    setRows((prev) => (reset ? withTours : [...prev, ...withTours]));
-    setHasMore(pageRows.length === PAGE_SIZE);
+    setRows((prev) => {
+      if (reset) return withTours;
+      const da = new Set(prev.map((r) => r.id));
+      return [...prev, ...withTours.filter((r) => !da.has(r.id))];
+    });
+    setHasMore(seitenRows.length === PAGE_SIZE);
     if (reset) setLoading(false); else setLoadingMore(false);
   }, [statusFilter, cutoffIso, testFahrerScope, isAdmin]);
 
@@ -284,7 +313,10 @@ export function EingaengePage() {
         if (!text.includes(q)) return false;
       }
       return true;
-    });
+    }).sort((a, b) => (statusFilter === 'submitted' && ansicht === 'offen'
+      // „Nicht verknüpft": zuletzt abgeschlossen zuerst
+      ? abschlussZeit(b).localeCompare(abschlussZeit(a))
+      : b.created_at.localeCompare(a.created_at)));
   }, [rows, ansicht, statusFilter, suche]);
   const offenRows = useMemo(() => rows.filter((r) => r.status === 'submitted' && !r.tour && !r.ohneTour), [rows]);
   const ohneTourCount = useMemo(() => rows.filter((r) => r.status === 'submitted' && r.ohneTour).length, [rows]);
@@ -698,7 +730,13 @@ export function EingaengePage() {
         </ul>
       )}
 
-      {hasMore && (
+      {isAdmin && statusFilter === 'submitted' && ansicht === 'offen' && offenRows.length > 0 && !suche.trim() && (
+        <p className="text-center text-xs text-maja-muted" data-testid="offen-vollstaendig">
+          Alle {offenRows.length} nicht verknüpften Formulare — zuletzt abgeschlossen zuerst, unabhängig vom Zeitraum.
+        </p>
+      )}
+
+      {hasMore && !(isAdmin && statusFilter === 'submitted' && ansicht === 'offen') && (
         <div className="flex justify-center pt-1">
           <button
             type="button"
