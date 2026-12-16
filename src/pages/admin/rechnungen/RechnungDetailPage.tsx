@@ -19,6 +19,8 @@ import {
 import { SummenBlock } from './SummenBlock';
 import { PositionsTable } from './PositionsTable';
 import { AddTourPositionDialog } from './AddTourPositionDialog';
+import { PositionZuordnung, RechnungZuordnungenAbschnitt } from '../../../components/abrechnung/RechnungZuordnungen';
+import { useRechnungZuordnungen } from '../../../lib/useRechnungZuordnungen';
 import { RechnungEmailDialog } from './RechnungEmailDialog';
 import { AnlagenAbschnitt, AnlagenErzeugenDialog } from './AnlagenAbschnitt';
 import { AnlagenEinbettenDialog, type EinbettAnlass } from './AnlagenEinbettenDialog';
@@ -194,6 +196,9 @@ export function RechnungDetailPage() {
 
   // E-Mail-Versand (Aufgabe 3)
   const [emailOpen, setEmailOpen] = useState(false);
+  // Manuelle Abrechnungszuordnungen (Migration 129) — auch bei gesperrter E-Rechnung
+  const zuordnungen = useRechnungZuordnungen(rechnung?.id);
+  const [verknuepfen, setVerknuepfen] = useState<{ positionId: string | null } | null>(null);
   const anlagen = useRechnungAnlagen(rechnung ? { id: rechnung.id, auftraggeber_id: rechnung.auftraggeber_id } : null);
   const separateVersion = anlagen.status?.versionen.find((v) => v.art !== 'eingebettet') ?? null;
   /** Aus „Neue Rechnung → Rechnung erstellen" mit „einbetten": hier prüfen + erstellen (einmal). */
@@ -1184,6 +1189,9 @@ export function RechnungDetailPage() {
           tourInfoById={tourInfoById}
           tourInterneInfoById={interneInfoById}
           onChange={setPositionen}
+          zeilenZusatz={editingPos || storniert ? undefined : (p) => (p.ist_manuell && !p.tour_id && !p.zusatz_id
+            ? <PositionZuordnung positionId={p.key} daten={zuordnungen} onVerknuepfen={(id) => setVerknuepfen({ positionId: id })} />
+            : null)}
         />
         <SummenBlock
           positionen={positionen}
@@ -1340,6 +1348,8 @@ export function RechnungDetailPage() {
           onErzeugen={() => setAnlagenDialog({ anlass: 'manuell', weiter: () => {} })}
         />
       )}
+
+      <RechnungZuordnungenAbschnitt rechnung={rechnung} daten={zuordnungen} verknuepfen={verknuepfen} setVerknuepfen={setVerknuepfen} />
 
       {/* Zugeordnete Belege (Aufgabe 2) */}
       <section className="card space-y-2 p-5">

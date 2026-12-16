@@ -13,7 +13,7 @@ import { ladeZusatzArten } from '../../lib/zusatzArten';
 import { AuslagenBadge } from './AuslagenBadge';
 
 export function AuslagenTourStatus({
-  tour, zusaetze, onChanged,
+  tour, zusaetze, onChanged, neuLaden,
 }: {
   tour: {
     id: string; tour_id: string | null; auftraggeber_id: string | null; startdatum: string | null; enddatum: string | null;
@@ -21,6 +21,8 @@ export function AuslagenTourStatus({
   };
   zusaetze: AuslagenZusatz[];
   onChanged?: () => void;
+  /** Neu laden, wenn sich der Zähler ändert (z.B. manuelle Abrechnungszuordnung). */
+  neuLaden?: number;
 }) {
   const [status, setStatus] = useState<AuslagenStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export function AuslagenTourStatus({
     }
   // zusaetze/kennzeichen über die Schlüssel — neu laden, wenn sich etwas ändert.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tour.id, tour.auftraggeber_id, tour.tourenart, kzSchluessel, zusatzSchluessel]);
+  }, [tour.id, tour.auftraggeber_id, tour.tourenart, kzSchluessel, zusatzSchluessel, neuLaden]);
 
   useEffect(() => { void laden(); }, [laden]);
 

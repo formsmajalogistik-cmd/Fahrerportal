@@ -116,7 +116,9 @@ const STATUS_BADGE: Record<TourStatus, string> = {
 
 import { ZUSATZ_KATEGORIEN_ERFASSUNG as ZUSATZ_KATEGORIEN_BASE } from '../../lib/zusatzKategorien';
 import { KEINE_AUSLAGEN, istKeineAuslagen, ladeZusatzArten, standardZusatzArten, type ZusatzArten } from '../../lib/zusatzArten';
-import { konfliktBeimHinzufuegen } from '../../lib/auslagenStatus';
+import { konfliktBeimHinzufuegen, ladeAbrechnungsStand, type RechnungRef } from '../../lib/auslagenStatus';
+import { AlsBerechnetDialog } from '../../components/abrechnung/AlsBerechnetDialog';
+import { TourAbrechnungZuordnungen, ZusatzAbrechnungBadge } from '../../components/abrechnung/TourAbrechnung';
 import { TourAufteilenDialog, type AufteilungsErgebnis } from './TourAufteilenDialog';
 import { istAufteilbar, istTour1GeaendertFehler, ohneFehlercode } from '../../lib/tourAufteilung';
 import { merkeTourAdressen } from '../../lib/feldVorschlaege';
@@ -467,6 +469,8 @@ export function TourDetailDialog({
     kategorie: neueKategorie, mengeText: neueAnzahl, dauerText: neueDauer,
   });
   const [tourRechnungen, setTourRechnungen] = useState<string[]>([]);
+  /** Zähler: Abrechnungsstand neu laden (manuelle Zuordnung gesetzt/entfernt). */
+  const [abrNeu, setAbrNeu] = useState(0);
   /** Zähler: Änderungsprotokoll neu laden (z.B. nach „Keine Auslagen"). */
   const [aenderungenStand, setAenderungenStand] = useState(0);
   // Zusatz-Arten (zählt als Auslage?) für die Konfliktprüfung „Keine Auslagen".
@@ -491,7 +495,19 @@ export function TourDetailDialog({
     let weg = false;
     void rechnungsnummernDerTour(tourId).then((l) => { if (!weg) setTourRechnungen(l); });
     return () => { weg = true; };
-  }, [isAdmin, tourId]);
+  }, [isAdmin, tourId, abrNeu]);
+  // Abrechnungsstand je Zusatz (Positionen + manuelle Zuordnungen, Migration 129)
+  const [zusatzAbr, setZusatzAbr] = useState<Map<string, RechnungRef[]>>(new Map());
+  const [zusatzMarkieren, setZusatzMarkieren] = useState<string | null>(null);
+  const zusatzIdSchluessel = (zusaetze ?? []).map((z) => z.id).join(',');
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let weg = false;
+    void ladeAbrechnungsStand([tourId]).then((st) => { if (!weg) setZusatzAbr(st.zusatzRechnungen); })
+      .catch((e: unknown) => console.warn('[TourDetail] Abrechnungsstand', e));
+    return () => { weg = true; };
+  }, [isAdmin, tourId, abrNeu, zusatzIdSchluessel]);
+  const abrechnungGeaendert = useCallback(() => { setAbrNeu((n) => n + 1); onChanged(); }, [onChanged]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1500,7 +1516,9 @@ export function TourDetailDialog({
       {/* Detail-Felder */}
       {!editing || !draft ? (
         <ViewMode tour={tour} fahrerName={fahrerLabel} hatRueckfuehrung={hatRueckfuehrung} zugaenge={zugaenge} isAdmin={isAdmin} viewBreakdown={viewBreakdown} protokollStand={aenderungenStand}
-                  interneInfo={isAdmin && interneInfoAktiv ? interneInfo : null} />
+                  interneInfo={isAdmin && interneInfoAktiv ? interneInfo : null}
+                  abrechnungStand={abrNeu} onAbrechnungGeaendert={abrechnungGeaendert}
+                  zusatzNamen={new Map((zusaetze ?? []).map((z) => [z.id, `${z.kategorie}${z.kennzeichen ? ` (${z.kennzeichen})` : ''}`]))} />
       ) : (
         <EditMode
           draft={draft}
@@ -1573,7 +1591,12 @@ export function TourDetailDialog({
         </div>
 
         {/* Auslagen-Status + „Keine Auslagen" (Migration 112, nur Admin) */}
-        <AuslagenTourStatus tour={tour} zusaetze={zusaetze} onChanged={() => { onChanged(); void zusaetzeNeuLaden(); }} />
+        <AuslagenTourStatus tour={tour} zusaetze={zusaetze} neuLaden={abrNeu} onChanged={() => { onChanged(); void zusaetzeNeuLaden(); }} />
+        {zusatzMarkieren && (
+          <AlsBerechnetDialog tourIds={[tour.id]} zusatzIds={[zusatzMarkieren]} tourVorgewaehlt={false}
+                              onClose={() => setZusatzMarkieren(null)}
+                              onSaved={() => { setZusatzMarkieren(null); abrechnungGeaendert(); }} />
+        )}
 
         {isAdmin && (() => {
           // Bei ABA/ABC sind zwei Kennzeichen möglich; der Admin wählt
@@ -1752,6 +1775,9 @@ export function TourDetailDialog({
                         )}
                       </div>
                       {z.notiz && <div className="text-xs text-maja-muted">{z.notiz}</div>}
+                      <div className="mt-1" data-zusatz-abrechnung={z.id}>
+                        <ZusatzAbrechnungBadge refs={zusatzAbr.get(z.id)} onMarkieren={isAdmin ? () => setZusatzMarkieren(z.id) : undefined} />
+                      </div>
                       {z.preis_quelle && (
                         <div className="text-xs text-maja-muted">
                           {z.preis_quelle === 'manuell' ? 'Preis manuell geändert' : 'Preis aus Preisliste'}
@@ -2239,9 +2265,13 @@ interface ViewModeProps {
   protokollStand?: number;
   /** Interne Info (nur Admin, Migration 120); null = keine/ausblenden. */
   interneInfo: string | null;
+  /** Manuelle Abrechnungszuordnung (Migration 129): Zähler + Rückmeldung. */
+  abrechnungStand?: number;
+  onAbrechnungGeaendert?: () => void;
+  zusatzNamen?: Map<string, string>;
 }
 
-function ViewMode({ tour, fahrerName, hatRueckfuehrung, zugaenge, isAdmin, viewBreakdown, protokollStand, interneInfo }: ViewModeProps) {
+function ViewMode({ tour, fahrerName, hatRueckfuehrung, zugaenge, isAdmin, viewBreakdown, protokollStand, interneInfo, abrechnungStand, onAbrechnungGeaendert, zusatzNamen }: ViewModeProps) {
   const { standorte } = useStandorte();
   const linkedZugang = zugaenge.find((z) => z.id === tour.greimel_zugang_id) ?? null;
   const computedStatus = computeTourStatus(tour.startdatum, tour.enddatum);
@@ -2355,7 +2385,11 @@ function ViewMode({ tour, fahrerName, hatRueckfuehrung, zugaenge, isAdmin, viewB
             <div className="mt-1 whitespace-pre-wrap text-sm text-maja-ink" data-testid="interne-info">{interneInfo}</div>
           </div>
         )}
-        {isAdmin && <ViewModeRechnungsRef tourId={tour.id} />}
+        {isAdmin && <ViewModeRechnungsRef tourId={tour.id} stand={abrechnungStand} />}
+        {isAdmin && (
+          <TourAbrechnungZuordnungen tourId={tour.id} zusatzNamen={zusatzNamen ?? new Map()} stand={abrechnungStand}
+                                     onChanged={() => onAbrechnungGeaendert?.()} />
+        )}
         {/* Extern hochgeladene Protokolle (076) — Upload/Löschen nur Admin,
             Fahrer sehen ihre eigenen Tour-Dokumente read-only. */}
         <div className="sm:col-span-2">
@@ -3385,13 +3419,13 @@ function RelinkLauncher({
  * Rendert nichts, solange keine Verknüpfung besteht. Nur Admin (Aufrufer
  * gated), daher ist der RLS-Lesezugriff auf Rechnungen unkritisch.
  */
-function ViewModeRechnungsRef({ tourId }: { tourId: string }) {
+function ViewModeRechnungsRef({ tourId, stand }: { tourId: string; stand?: number }) {
   const [nummern, setNummern] = useState<string[]>([]);
   useEffect(() => {
     let cancelled = false;
     void rechnungsnummernDerTour(tourId).then((list) => { if (!cancelled) setNummern(list); });
     return () => { cancelled = true; };
-  }, [tourId]);
+  }, [tourId, stand]);
   if (nummern.length === 0) return null;
   return (
     <DetailItem label={nummern.length > 1 ? 'Auf Rechnungen' : 'Auf Rechnung'} full>

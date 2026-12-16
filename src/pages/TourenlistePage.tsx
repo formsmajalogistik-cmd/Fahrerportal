@@ -52,6 +52,7 @@ import { BestaetigenGeaendertHinweis } from '../components/BestaetigenGeaendertH
 import { LeerfahrtDialog } from '../components/auslagen/LeerfahrtDialog';
 import { interneInfoVorhanden, ladeAdminInfos, type AdminInfo } from '../lib/interneInfo';
 import { leerfahrtGrundText } from '../lib/leerfahrtGruende';
+import { AlsBerechnetDialog } from '../components/abrechnung/AlsBerechnetDialog';
 
 // Excel-Import/-Export (Bibliothek xlsx) nur für Admins — erst bei Bedarf laden.
 const TourImportDialog = lazy(() => mitVersionsschutz(() => import('./touren/TourImportDialog'))
@@ -341,6 +342,10 @@ export function TourenlistePage() {
   const [bestaetigenHinweis, setBestaetigenHinweis] = useState<null | { tourNr: string | null; geaendert: Array<{ feld: string; alt: string | null; neu: string | null }> }>(null);
   /** Aktiver Abrechnungs-Warnungs-Filter (Banner-Klick): zeigt exklusiv
    *  die betroffenen Touren; zweiter Klick hebt ihn wieder auf. */
+  // „Als berechnet markieren" (Migration 129): einzeln bzw. Mehrfachauswahl
+  const [alsBerechnetIds, setAlsBerechnetIds] = useState<string[] | null>(null);
+  const [auswahlModus, setAuswahlModus] = useState(false);
+  const [auswahl, setAuswahl] = useState<Set<string>>(new Set());
   const [hinweisFilter, setHinweisFilter] = useState<null | 'kein_preis' | 'ohne_rechnung' | 'auslagen_offen' | 'auslagen_ungeklaert' | 'leerfahrt'>(null);
 
   const load = useCallback(async (silent = false) => {
@@ -1584,6 +1589,33 @@ export function TourenlistePage() {
         )}
       </div>
 
+      {/* Mehrfachauswahl: „Als berechnet markieren" mit einer Rechnung (nur Admin) */}
+      {isAdmin && (pageRows ?? []).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="auswahl-leiste">
+          {!auswahlModus ? (
+            <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => setAuswahlModus(true)} data-testid="auswahl-start">
+              Mehrere als berechnet markieren …
+            </button>
+          ) : (
+            <>
+              <span className="font-medium text-maja-navy">{auswahl.size} ausgewählt</span>
+              <button type="button" className="font-medium text-maja-navy underline hover:no-underline"
+                      onClick={() => setAuswahl(new Set((pageRows ?? []).map((t) => t.id)))}>
+                Alle auf dieser Seite
+              </button>
+              <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={auswahl.size === 0}
+                      onClick={() => setAlsBerechnetIds([...auswahl])} data-testid="auswahl-als-berechnet">
+                Als berechnet markieren
+              </button>
+              <button type="button" className="font-medium text-maja-muted underline hover:no-underline"
+                      onClick={() => { setAuswahlModus(false); setAuswahl(new Set()); }}>
+                Auswahl beenden
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Tourenliste */}
       {(pageRows ?? []).length === 0 ? (
         <div className="card p-8 text-center text-sm text-maja-muted">
@@ -1612,6 +1644,12 @@ export function TourenlistePage() {
               onLeerfahrt={(an) => leerfahrtUmschalten(t, an)}
               geaendert={geaenderteTourIds.has(t.id)}
               belegeOffen={isAdmin && belegeVermerke.has(t.id) ? (belegeVermerke.get(t.id)!.hinweis ?? '') : null}
+              onAlsBerechnet={isAdmin && rechnungInfoGeladen && !t.auf_eis && (rechnungByTour[t.id]?.length ?? 0) === 0
+                && computeTourStatus(t.startdatum, t.enddatum) === 'abgeschlossen' ? () => setAlsBerechnetIds([t.id]) : undefined}
+              auswahl={isAdmin && auswahlModus ? {
+                an: auswahl.has(t.id),
+                umschalten: () => setAuswahl((prev) => { const n = new Set(prev); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; }),
+              } : undefined}
             />
           ))}
         </ul>
@@ -1693,6 +1731,17 @@ export function TourenlistePage() {
             void load(true);
           }}
           onClose={() => setLeerfahrtFrage(null)}
+        />
+      )}
+
+      {alsBerechnetIds && (
+        <AlsBerechnetDialog
+          tourIds={alsBerechnetIds}
+          onClose={() => setAlsBerechnetIds(null)}
+          onSaved={() => {
+            setAlsBerechnetIds(null); setAuswahl(new Set()); setAuswahlModus(false);
+            setAuslagenStand((n) => n + 1);
+          }}
         />
       )}
 
@@ -1919,11 +1968,16 @@ interface CardProps {
   geaendert?: boolean;
   /** „Belege noch nicht versendet" (Migration 124, nur Admin) — Tooltip = Hinweis. */
   belegeOffen?: string | null;
+  /** Schnellaktion „Als berechnet markieren" (Migration 129; nur ohne Rechnung). */
+  onAlsBerechnet?: () => void;
+  /** Mehrfachauswahl (nur Admin): Häkchen über der Karte. */
+  auswahl?: { an: boolean; umschalten: () => void };
 }
 function TourCard({
   tour, onOpen, onOpenProtokoll, opening, isAdmin, todayYmd, onToggleBearbeitet,
   rechnungsnummern, hinweisKeinPreis, hinweisOhneRechnung, geaendert,
   auslagen, auslagenUngeklaertMelden, onKeineAuslagen, leerfahrt, onLeerfahrt, leerfahrtGrund, belegeOffen,
+  onAlsBerechnet, auswahl,
 }: CardProps) {
   const standorteKtx = useContext(StandorteKontext);
   const [leerfahrtBusy, setLeerfahrtBusy] = useState(false);
@@ -1973,6 +2027,13 @@ function TourCard({
 
   return (
     <li>
+      {auswahl && (
+        <label className="mb-1 inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-maja-navy">
+          <input type="checkbox" className="h-4 w-4 rounded border-maja-navy/30" checked={auswahl.an} onChange={auswahl.umschalten}
+                 aria-label={`${tour.tour_id ?? tourTitel(tour)} auswählen`} data-testid={`auswahl-${tour.id}`} />
+          Auswählen
+        </label>
+      )}
       <button
         type="button"
         onClick={onOpen}
@@ -2210,6 +2271,20 @@ function TourCard({
                 title="Abgeschlossene Tour ohne Rechnungsposition — noch nicht berechnet."
               >
                 <span aria-hidden="true">⚠</span> Ohne Rechnung
+              </span>
+            )}
+            {onAlsBerechnet && (
+              // Karte ist ein Button → Aktion als role="button" (wie „Keine Auslagen")
+              <span
+                role="button"
+                tabIndex={0}
+                data-testid="aktion-als-berechnet"
+                className="inline-flex cursor-pointer items-center rounded-full border border-dashed border-indigo-400 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700 hover:bg-indigo-50 dark:!border-indigo-400/60 dark:!text-indigo-200 dark:hover:!bg-indigo-950"
+                onClick={(e) => { e.stopPropagation(); e.preventDefault(); onAlsBerechnet(); }}
+                onKeyDown={(e) => { if (e.key !== 'Enter' && e.key !== ' ') return; e.stopPropagation(); e.preventDefault(); onAlsBerechnet(); }}
+                title="Steht manuell auf einer Rechnung? Mit dieser Rechnung verknüpfen."
+              >
+                Als berechnet markieren
               </span>
             )}
             {/* Auslagen-Status (nur Admin): „ungeklärt" nur, wenn gemeldet;

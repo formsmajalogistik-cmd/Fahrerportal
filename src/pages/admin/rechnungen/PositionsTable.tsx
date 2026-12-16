@@ -30,6 +30,8 @@ interface Props {
    *  Stelle wie die Tour-Info, deutlich gekennzeichnet, nie gedruckt. */
   tourInterneInfoById?: Map<string, string>;
   onChange: (next: EditorPosition[]) => void;
+  /** Nur Lesemodus: Zusatzinhalt unter der Bezeichnung (z.B. „Mit Tour/Zusatz verknüpfen"). */
+  zeilenZusatz?: (p: EditorPosition) => React.ReactNode;
 }
 
 /** Parst die "USt %"-Eingabe — leeres Feld setzt null (= Standard). */
@@ -52,7 +54,7 @@ function formatUst(v: number | null | undefined): string {
  * weiterhin ohne Drag-Auslöser editierbar sind. Die Position-Nummern
  * werden bei jedem onChange aus dem neuen Index neu vergeben.
  */
-export function PositionsTable({ positionen, readOnly, defaultUstSatz, tourInfoById, tourInterneInfoById, onChange }: Props) {
+export function PositionsTable({ positionen, readOnly, defaultUstSatz, tourInfoById, tourInterneInfoById, onChange, zeilenZusatz }: Props) {
   // dnd-kit-Sensoren: PointerSensor (Maus + Stift), TouchSensor mit
   // 150 ms Long-Press / 5 px Tolerance (verhindert versehentliches
   // Drag beim Scrollen) und Keyboard für Tastaturbedienung.
@@ -119,6 +121,7 @@ export function PositionsTable({ positionen, readOnly, defaultUstSatz, tourInfoB
     defaultUstSatz,
     tourInfoById,
     tourInterneInfoById,
+    zeilenZusatz,
     patch,
     remove,
     updateUnterzeile,
@@ -180,6 +183,7 @@ interface RowCtx {
   defaultUstSatz?: number;
   tourInfoById?: Map<string, string>;
   tourInterneInfoById?: Map<string, string>;
+  zeilenZusatz?: (p: EditorPosition) => React.ReactNode;
   patch: (key: string, p: Partial<EditorPosition>) => void;
   remove: (key: string) => void;
   updateUnterzeile: (key: string, idx: number, text: string) => void;
@@ -288,6 +292,7 @@ function SortableRow({
                 {u || ' '}
               </div>
             ))}
+            {ctx.zeilenZusatz?.(p)}
           </div>
         ) : (
           <div className="space-y-1">
