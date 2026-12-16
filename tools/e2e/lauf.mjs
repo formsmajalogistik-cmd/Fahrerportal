@@ -47,6 +47,8 @@ const LAEUFE = [
   ['formular-korrektur', 'Formular-Korrektur mobil/dunkel', ['dark', 'mobil']],
   ['tour-suche-sortierung', 'Tour-Suchdialoge: neueste zuerst (Postfach, Eingänge, Rechnung)', ['light']],
   ['eingaenge-offen', 'Eingänge: alle nicht verknüpften vollständig (ohne „Mehr")', ['light']],
+  ['abrechnung-zuordnung', 'Als berechnet markieren: Tourenliste, Mehrfachauswahl, Tour-Detail, Zusatz, gesperrte Rechnung, Storno', ['light']],
+  ['abrechnung-zuordnung', 'Als berechnet markieren mobil/dunkel', ['dark', 'mobil']],
   ['eingaenge-offen', 'Eingänge: nicht verknüpfte vollständig mobil/dunkel', ['dark', 'mobil']],
   ['interne-info', 'Interne Info (nur Admin) + Leerfahrt mit Grund', ['light']],
   ['interne-info', 'Interne Info + Leerfahrt-Dialog mobil/dunkel', ['dark', 'mobil']],

@@ -293,8 +293,8 @@ export function AlsBerechnetDialog({ tourIds, zusatzIds, tourVorgewaehlt = true,
                   </div>
                   {modus === 'rechnung' ? (
                     <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <input type="search" className="input min-w-0 flex-1" placeholder="Rechnungsnummer, Empfänger oder Datum (TT.MM.JJJJ)"
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                        <input type="search" className="input w-full min-w-0 sm:flex-1" placeholder="Rechnungsnummer, Empfänger oder Datum (TT.MM.JJJJ)"
                                value={suche} onChange={(e) => setSuche(e.target.value)} aria-label="Rechnung suchen" data-testid="als-berechnet-suche" />
                         {agVorschlag && !suche.trim() && (
                           <label className="inline-flex items-center gap-2 text-xs text-maja-muted">

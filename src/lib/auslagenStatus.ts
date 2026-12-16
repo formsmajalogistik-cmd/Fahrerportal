@@ -324,7 +324,8 @@ export function pruefeRechnung(args: Parameters<typeof pruefeRechnungAuslagen>[0
   }
   const eigene = new Set(args.eigeneRechnungIds ?? []);
   const hier = new Set(positionen.map((p) => p.zusatz_id).filter(Boolean) as string[]);
-  const anderswo = (z: AuslagenZusatz) => (stand.zusatzRechnungen.get(z.id) ?? []).some((r) => !eigene.has(r.id));
+  // Manuell zugeordnet (Migration 129) zählt immer als berechnet — auch auf dieser Rechnung.
+  const anderswo = (z: AuslagenZusatz) => (stand.zusatzRechnungen.get(z.id) ?? []).some((r) => !eigene.has(r.id) || r.manuell);
   const ohnePos = art === 'normal' && zusaetzeOhnePositionen(fmt);
   const out = eindeutig.map((t) => {
     const zeilen = kennzeichenZeilen(t, arten);

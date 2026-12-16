@@ -1,4 +1,5 @@
 import { pw, START, BASIS, standortWaehlen } from './basis.mjs';
+import { zuordnungStub } from './zuordnung-stub.mjs';
 const OUT = process.argv[2]; const THEME = process.argv[3] ?? 'light'; const TEIL = process.argv[4] ?? 'alle'; const MOBIL = process.argv[5] === 'mobil';
 const UID = '00000000-0000-0000-0000-0000000000a1';
 let f = 0; const pr = (n, c, i) => { if (c) console.log('  ok  ', n); else { f++; console.log('  FAIL', n, i === undefined ? '' : JSON.stringify(i)); } };
@@ -25,6 +26,8 @@ const touren = [
   T('t4', 'T-2026-0304', AG, '2026-10-01'),
   T('t5', 'T-2026-0305', 'ag2', '2026-10-01'),
   T('t6', 'T-2026-0306', AG, '2026-10-02'),
+  // Manuell als berechnet markiert (Migration 129) auf rX → nie erneut hinzufügen
+  T('t7', 'T-2026-0307', AG, '2026-10-01'),
   // Prüfdialog
   T('pa', 'T-2026-4419', AG, '2026-10-28', { kennzeichen: ['HH-AB 1234'] }),
   T('pb', 'T-2026-4431', AG, '2026-10-29', { tourenart: 'ABA', start_stadt: 'Stuhr', ziel_stadt: 'Berlin', rueckfuehrung_stadt: 'Stuhr', kennzeichen: ['HB-XY 55', 'B-CD 789'] }),
@@ -36,6 +39,9 @@ const touren = [
 ];
 let zusaetze = [Z('pb', 'Tankauslagen', 'HB-XY 55', 40), Z('pc', 'Tankauslagen', 'OL-ZZ 12', 54.2), Z('pc', 'Wäsche', 'OL-ZZ 12', 15)];
 const tankPb = zusaetze[0].id;
+// Wäsche an pa: steht nur manuell (Zuordnung) auf rPruef → Prüfdialog meldet sie nicht
+zusaetze.push(Z('pa', 'Wäsche', 'HH-AB 1234', 15));
+const waeschePa = zusaetze.at(-1).id;
 const re = (id, nr, extra = {}) => ({ id, rechnungsnummer: nr, auftraggeber_id: AG, datum: '2026-10-01', leistungszeitraum_von: '2026-10-01', leistungszeitraum_bis: '2026-10-01', status: 'entwurf', ist_auslagen_rechnung: false, netto_summe: 0, brutto_summe: 0, ust_satz: 19, ust_betrag: 0, empfaenger_typ: 'auftraggeber', rechnungsempfaenger_id: null, pdf_url: null, belege_pdf_url: null, email_versendet_am: null, notizen: null, mit_unterschrift: true, mit_stempel: true, created_at: '2026-10-01T10:00:00Z', ...extra });
 const rechnungen = {
   rLeer: re('rLeer', 'Re_1050', { leistungszeitraum_von: '2026-11-05', leistungszeitraum_bis: '2026-11-05' }),
@@ -50,6 +56,14 @@ const rechnungen = {
 const P = (rid, tour, zusatz = null, preis = 100) => ({ id: `p${Math.random().toString(36).slice(2, 8)}`, rechnung_id: rid, position_nr: 1, bezeichnung: `Bremen nach Hamburg ${tour}`, unterzeilen: [], menge: 1, einzelpreis: preis, gesamtpreis: preis, tour_id: tour, zusatz_id: zusatz, ist_manuell: false, ust_satz: null });
 let pos = [P('rVoll', 't1', null, 100), P('rX', 't4'), P('rVers', 't6'), P('rPruef', 'pa'), P('rPruef', 'pb'), P('rPruef', 'pb', tankPb, 40), P('rPruef', 'pc'),
   ...Array.from({ length: 22 }, (_, i) => P('rViel', `v${i}`))];
+const zs = zuordnungStub({
+  rechnung: (id) => rechnungen[id] ?? null,
+  zusatz: (id) => { const z = zusaetze.find((x) => x.id === id); return z ? { tour_id: z.tour_id, kategorie: z.kategorie } : null; },
+  liste: [
+    { id: 'az1', tour_id: 't7', zusatz_id: null, rechnung_id: 'rX', rechnungsposition_id: null, extern_nummer: null, notiz: null, erstellt_am: '2026-10-02T10:00:00Z', erstellt_von_name: 'Ad Min' },
+    { id: 'az2', tour_id: null, zusatz_id: waeschePa, rechnung_id: 'rPruef', rechnungsposition_id: null, extern_nummer: null, notiz: null, erstellt_am: '2026-10-02T10:00:00Z', erstellt_von_name: 'Ad Min' },
+  ],
+});
 const log = { posPosts: [], rePatches: [], zusatzPosts: [], inserts: [], tourAbfragen: [] };
 const evalOr = (t, or) => [...or.matchAll(/and\(([^)]*)\)/g)].map((m) => m[1].split(',')).some((g) => g.every((c) => {
   const [col, op, ...rest] = c.split('.'); const v = rest.join('.'); const tv = t[col];
@@ -71,6 +85,7 @@ await ctx.route('**/*', async (r) => {
   const inL = (k) => { const v = sp.getAll(k).find((x) => x.startsWith('in.')) ?? ''; const mm = v.match(/^in\.\((.*)\)$/); return mm ? mm[1].split(',').map((x) => x.replace(/"/g, '')) : null; };
   const page = (l) => { const o = Number(sp.get('offset') ?? 0); return sp.has('offset') || sp.has('limit') ? l.slice(o, o + Number(sp.get('limit') ?? 1000)) : l; };
   const mitZ = (t) => ({ ...t, zusaetze: zusaetze.filter((z) => z.tour_id === t.id) });
+  if (zs.passt(p)) return zs.antwort(r, req, u);
   if (p.startsWith('/auth/v1/user')) return json({ id: UID, aud: 'authenticated', role: 'authenticated', email: 'a@m.de' });
   if (p === '/rest/v1/app_users') { const a = { id: UID, role: 'admin', email: 'a@m.de', vorname: 'Ad', nachname: 'Min', aktiv: true }; return json(obj ? a : [a]); }
   if (p === '/rest/v1/zusatz_arten') return json([['maut', false], ['waesche', false], ['keineauslagen', false]].map(([s, a]) => ({ schluessel: s, zaehlt_als_auslage: a })));
@@ -145,7 +160,7 @@ if (TEIL === 'alle' || TEIL === 'laden') {
   await pg.getByRole('button', { name: 'Speichern', exact: true }).click();
   await pg.waitForTimeout(1200);
   const neueTouren = [...new Set(log.posPosts.filter((x) => x.rechnung_id === 'rLeer').map((x) => x.tour_id))].sort();
-  pr('Hinzugefügt: t2 + t3; nicht t1/t4 (andere Rechnung), t5 (anderer AG), t6 (anderes Datum)', JSON.stringify(neueTouren) === '["t2","t3"]', neueTouren);
+  pr('Hinzugefügt: t2 + t3; nicht t1/t4 (andere Rechnung), t7 (manuell auf rX), t5 (anderer AG), t6 (anderes Datum)', JSON.stringify(neueTouren) === '["t2","t3"]', neueTouren);
   const patch = log.rePatches.find((x) => x.id === 'rLeer');
   pr('Rechnungsdatum/-nummer unverändert, Leistungszeitraum an Touren angepasst', patch && !('datum' in patch) && !('rechnungsnummer' in patch) && patch.leistungszeitraum_von === '2026-09-28' && patch.leistungszeitraum_bis === '2026-10-01', patch);
   // Keine passenden
@@ -183,7 +198,7 @@ if (TEIL === 'alle' || TEIL === 'pruefen') {
   pr('Kopf: 3 von 3 Touren', (await zus()) === '3 von 3 Touren auf dieser Rechnung brauchen Prüfung', await zus());
   const karten = await dlg.locator('section[data-tour]').evaluateAll((els) => els.map((e) => e.getAttribute('data-tour')));
   pr('Karten nach Tourdatum', JSON.stringify(karten) === '["pa","pb","pc"]', karten);
-  pr('AB-Karte: nur ungeklärte Zeile', (await dlg.locator('section[data-tour="pa"] li').count()) === 1 && (await dlg.locator('section[data-tour="pa"] li[data-status="ungeklaert"]').innerText()).includes('HH-AB 1234'));
+  pr('AB-Karte: nur ungeklärte Zeile (manuell zugeordnete Wäsche gilt als berechnet)', (await dlg.locator('section[data-tour="pa"] li').count()) === 1 && (await dlg.locator('section[data-tour="pa"] li[data-status="ungeklaert"]').innerText()).includes('HH-AB 1234'));
   const pb = dlg.locator('section[data-tour="pb"]');
   pr('ABA-Karte: Kopf mit Route + (ABA), Hin ✓ vorhanden, Rück ⚠ ungeklärt', (await pb.locator('h3').innerText()).includes('29.10. · Stuhr → Berlin → Stuhr (ABA)')
     && (await pb.locator('li[data-zeile="hin"]').innerText()).includes('Auslagen vorhanden') && (await pb.locator('li[data-zeile="rueck"]').innerText()).includes('Auslagen ungeklärt (Rück)'));
