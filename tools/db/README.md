@@ -4,7 +4,7 @@
 npm run test:db
 ```
 
-Prüft Trigger, Sperren, RLS und RPCs der Migrationen 115–129 sowie die
+Prüft Trigger, Sperren, RLS und RPCs der Migrationen 115–130 sowie die
 Daten-Skripte aus `supabase/scripts/` gegen einen
 **lokalen** PostgreSQL (≥ 15) — nie gegen die echte Datenbank:
 
@@ -30,6 +30,7 @@ Daten-Skripte aus `supabase/scripts/` gegen einen
 | `127.test.sh` | Ohne Tour erledigt: nur Admin (nicht Test/Fahrer), nur eingereicht + unverknüpft, gesehen gesetzt, Protokoll, Entfernen, beim Verknüpfen automatisch weg; Korrektur: Feldregel (nie Kennzeichen/FIN/km/Datum/Unterschrift/Foto/Schaden, auch mit Haken), Pflichtangaben, nur abgeschickte, Original einmal gesetzt und unveränderlich, Verlauf unveränderlich, Rückgängig = neue Version, Versions-Snapshot, Tour-Änderungsquelle `formular_korrektur` |
 | `128.test.sh` | Index für Eingänge „nicht verknüpft“; `touren_suche` liefert neueste zuerst (Startdatum, dann höhere Tour-ID), Seiten setzen fort, Filter unverändert, Bestand unverändert |
 | `129.test.sh` | Manuelle Abrechnungszuordnung: idempotent; Tour/Zusatz gelten als berechnet (Sicht `abrechnung_belege`, `zusatz_abgerechnet`, `tour_ist_abgerechnet`, Kundensicht nur Status); gesperrte E-Rechnung: Rechnung/Positionen/Archiv-Hash unverändert; doppelt/fremde Position/extern ohne Nummer abgelehnt; unveränderlich; nur Admin schreibt, Fahrer/AG lesen nichts; Storno → gilt nicht; Entwurf löschen → Zuordnung + Protokoll; Tour-Split gesperrt |
+| `130.test.sh` | Leerfahrt reaktivieren: idempotent, Prüfregel nur erweitert; neue Tour mit Stammdaten (ABA beide Kennzeichen/FIN/Modell, Adressen, Ansprechpartner, Protokoll-Vorgabe), ohne Zusätze/Formular/Rechnung/Leerfahrt; Interne Info nur Reaktivierungs-Zeile; Leerfahrt unverändert; Tour-ID über bestehende Vergabe; bereits reaktiviert → Hinweis, trotzdem möglich; Kette; nur Admin (Fahrer/AG lesen nichts, Kundensicht ohne Bezug); Rücknahme nur unberührt |
 | `adressen.test.sh` | PLZ/Ort-Schreibskript: Probelauf ändert nichts, echter Lauf schreibt nur „eindeutig" und nichts Gefülltes, zweiter Lauf ohne Wirkung |
 | `117.test.sh` | ZUGFeRD-Eintrag ohne XML-Pfad, Export-Protokoll, Rechnungsnummer bei gescheitertem Erstellen (keine Lücke, keine Doppelvergabe) |
 
