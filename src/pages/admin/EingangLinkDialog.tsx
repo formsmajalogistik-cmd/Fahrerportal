@@ -1,3 +1,4 @@
+import { manuelleRechnungsnummern } from '../../lib/abrechnungZuordnung';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { ART_BADGE, DIALOG_HINTERGRUND, ERGEBNIS_ZEILE, TOUR_ID_CHIP, HINWEIS_BADGE, UNTERDIALOG_HINTERGRUND, WAHL_KNOPF } from '../../components/tourAuswahlStil';
@@ -438,7 +439,9 @@ export function EingangLinkDialog({ formular, onClose, onLinked }: Props) {
     setLinking(false);
     if (rErr) console.warn('[EingangLinkDialog] Rechnungs-Abfrage fehlgeschlagen', rErr.message);
     const rechnung = ((rp ?? [])[0] as { rechnung: { rechnungsnummer: string | null } | null } | undefined)?.rechnung;
-    const rechnungsnummer = rechnung ? (rechnung.rechnungsnummer || 'ohne Nummer (Entwurf)') : null;
+    // Manuell als berechnet markiert (Migration 129) zählt wie eine Position (Preis bleibt).
+    const manuell = rechnung ? [] : await manuelleRechnungsnummern(tour.id);
+    const rechnungsnummer = rechnung ? (rechnung.rechnungsnummer || 'ohne Nummer (Entwurf)') : (manuell[0] ?? null);
     const zeilen = fahrzeugAbgleich({
       abschnitt,
       tour,

@@ -1,3 +1,4 @@
+import { ladeZuordnungen, zuordnungBeleg, zuordnungGilt } from '../../../lib/abrechnungZuordnung';
 import { useEffect, useMemo, useState } from 'react';
 import { abrechenbareZusaetze } from '../../../lib/auslagenStatus';
 import { supabase } from '../../../lib/supabase';
@@ -201,6 +202,14 @@ export function AddTourPositionDialog({
           rechnungsnummer: u.rechnung.rechnungsnummer,
         });
       }
+      // Manuell als berechnet markiert (Migration 129) — „(manuell)“ im Badge
+      try {
+        const { liste } = await ladeZuordnungen({ tourIds });
+        for (const z of liste) {
+          if (!z.tour_id || !zuordnungGilt(z) || map.has(z.tour_id)) continue;
+          map.set(z.tour_id, { rechnungId: z.rechnung_id ?? '', rechnungsnummer: `${zuordnungBeleg(z)} (manuell)` });
+        }
+      } catch (e) { console.warn('[AddTourPositionDialog] Zuordnungen', e); }
       if (!cancelled) setUsedMap(map);
       setLoading(false);
     })();

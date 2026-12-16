@@ -1,8 +1,9 @@
+import { ladeZuordnungen, zuordnungBeleg, zuordnungGilt, type Zuordnung } from '../lib/abrechnungZuordnung';
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   POS_SELECT, auslagenStatus, keineAuslagenFuerUngeklaerte, ladeAgFormate, ladeLetzteAuslagenRechnungen,
-  leererStand, standAusPositionen, FORMAT_STANDARD,
+  leererStand, standAusPositionen, standAusZuordnungen, FORMAT_STANDARD,
   type AbrechnungsStand, type AgAuslagenFormat, type AuslagenStatus,
 } from '../lib/auslagenStatus';
 import { AuslagenBadge } from '../components/auslagen/AuslagenBadge';
@@ -542,9 +543,18 @@ export function TourenlistePage() {
         seen[tid].add(re.id);
         map[tid].push(re.rechnungsnummer);
       }
+      // Manuell als berechnet markiert (Migration 129): „Re-… (manuell)“
+      let zuordnungen: Zuordnung[] = [];
+      try { zuordnungen = (await ladeZuordnungen({ tourIds: ids })).liste; } catch (e) { console.warn('[Tourenliste] Zuordnungen', e); }
+      if (cancelled) return;
+      for (const z of zuordnungen) {
+        if (!z.tour_id || !zuordnungGilt(z)) continue;
+        (map[z.tour_id] ??= []).push(`${zuordnungBeleg(z)} (manuell)`);
+      }
       setRechnungByTour(map);
       const stand = leererStand();
       standAusPositionen(stand, data as never);
+      standAusZuordnungen(stand, zuordnungen);
       const [arten, formate, , lf, mitGrund, vermerke] = await Promise.all([
         ladeZusatzArten(),
         ladeAgFormate(rows.map((r) => r.auftraggeber_id).filter((x): x is string => !!x)),
@@ -2130,14 +2140,21 @@ function TourCard({
                 E-Fahrzeug
               </span>
             )}
-            {isAdmin && rechnungsnummern && rechnungsnummern.length > 0 && (
-              <span
-                className="inline-block rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700"
-                title={`Auf Rechnung: ${rechnungsnummern.join(', ')}`}
-              >
-                auf Rechnung
-              </span>
-            )}
+            {isAdmin && rechnungsnummern && rechnungsnummern.length > 0 && (() => {
+              // Nur manuell zugeordnet (Migration 129): Nummer + „(manuell)“ direkt im Badge
+              const nurManuell = rechnungsnummern.every((n) => n.endsWith('(manuell)'));
+              return (
+                <span
+                  data-testid={nurManuell ? 'badge-rechnung-manuell' : 'badge-rechnung'}
+                  className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider ${nurManuell
+                    ? 'border border-dashed border-indigo-400 bg-indigo-50 text-indigo-700 dark:!bg-indigo-950 dark:!text-indigo-200'
+                    : 'bg-indigo-100 uppercase text-indigo-700'}`}
+                  title={`Auf Rechnung: ${rechnungsnummern.join(', ')}`}
+                >
+                  {nurManuell ? `Auf Rechnung ${rechnungsnummern.join(', ')}` : 'auf Rechnung'}
+                </span>
+              );
+            })()}
             {/* Abweichendes Rechnungsdatum — nur wenn wirklich gesetzt. */}
             {isAdmin && tour.rechnungsdatum_abweichend && tour.rechnungsdatum && (
               <span

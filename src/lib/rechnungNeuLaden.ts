@@ -16,6 +16,7 @@
 // wurde. Jetzt zählt bei einer Rechnung ohne Touren das AKTUELLE
 // Rechnungsdatum. Rechnungsdatum und -nummer fasst das Neuladen nicht an.
 
+import { ladeZuordnungen, zuordnungGilt } from './abrechnungZuordnung';
 import { supabase } from './supabase';
 import {
   generatePositionenFromTouren, type Rechnungsformat, type TourForRechnung, type TourenartReal,
@@ -125,6 +126,16 @@ export async function sucheNeueTouren(args: {
     for (const p of (data as unknown as P[]) ?? []) {
       // Stornierte Rechnungen belegen keine Tour mehr.
       if (p.tour_id && p.rechnung && p.rechnung.status !== 'storniert' && p.rechnung.id !== args.rechnungId && !!p.rechnung.ist_auslagen_rechnung === args.istAuslagen) belegt.add(p.tour_id);
+    }
+  }
+  // Manuell als berechnet markiert (Migration 129): nie erneut hinzufügen —
+  // auch nicht, wenn die Zuordnung auf DIESE Rechnung zeigt (die Tour steht
+  // dort als manuelle Position; die bleibt, wie von Hand eingetragen).
+  if (neu.length) {
+    const { liste } = await ladeZuordnungen({ tourIds: neu.map((t) => t.id) });
+    for (const z of liste) {
+      if (!z.tour_id || !zuordnungGilt(z)) continue;
+      if (z.rechnung_id === args.rechnungId || !!z.rechnung?.ist_auslagen_rechnung === args.istAuslagen) belegt.add(z.tour_id);
     }
   }
   const frei = neu.filter((t) => !belegt.has(t.id)).map((t) => ({ ...t, kennzeichen: t.kennzeichen ?? [], zusaetze: t.zusaetze ?? [] }));

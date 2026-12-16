@@ -16,6 +16,7 @@
 
 import { supabase } from './supabase';
 import { tabelleFehlt } from './dbFehler';
+import { zuordnungenDerTour } from './abrechnungZuordnung';
 import { composeAdresse } from './adresse';
 import { summarizeEingang, type AdresseTeile } from './eingangData';
 import type { AusgefuelltesFormular, FormField, FormSchema } from '../types/db';
@@ -249,6 +250,12 @@ export async function rechnungenDerTour(tourId: string): Promise<RechnungHinweis
   const map = new Map<string, RechnungHinweis>();
   for (const r of (data ?? []) as unknown as Array<{ rechnung: { id: string; rechnungsnummer: string; status: string } | null }>) {
     if (r.rechnung && r.rechnung.status !== 'entwurf') map.set(r.rechnung.id, { ...r.rechnung, eingebettet: false });
+  }
+  // Manuell als berechnet markiert (Migration 129): Rechnung bleibt ebenso unverändert.
+  for (const z of await zuordnungenDerTour(tourId).catch(() => [])) {
+    if (z.rechnung && z.rechnung.status !== 'entwurf' && !map.has(z.rechnung.id)) {
+      map.set(z.rechnung.id, { id: z.rechnung.id, rechnungsnummer: `${z.rechnung.rechnungsnummer ?? 'Entwurf'} (manuell)`, status: z.rechnung.status, eingebettet: false });
+    }
   }
   if (map.size) {
     const { data: a } = await supabase.from('rechnung_anlagen').select('rechnung_id, art').in('rechnung_id', [...map.keys()]);

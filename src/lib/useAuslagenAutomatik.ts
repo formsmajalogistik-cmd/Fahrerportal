@@ -8,6 +8,7 @@
 //     „Preisliste übernehmen" setzt zurück
 //   * kein Preis hinterlegt / kein Auftraggeber → keine Automatik, Hinweis
 
+import { manuelleRechnungsnummern } from './abrechnungZuordnung';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase';
 import { mitSlot } from './zusatzKennzeichen';
@@ -172,7 +173,7 @@ export function auslageZumSpeichern(a: AuslagenAutomatik, mengeText: string): Au
   return { ok: true, anzahl: Math.round(menge * 100) / 100, betrag: betrag2, dauer_min: null, preis_quelle: a.preisQuelle };
 }
 
-/** Rechnungsnummern, auf denen die Tour als Position steht (Admin). */
+/** Rechnungsnummern, auf denen die Tour als Position steht oder manuell zugeordnet ist (Admin). */
 export async function rechnungsnummernDerTour(tourId: string): Promise<string[]> {
   const { data } = await supabase
     .from('rechnungspositionen')
@@ -187,6 +188,8 @@ export async function rechnungsnummernDerTour(tourId: string): Promise<string[]>
     seen.add(re.id);
     list.push(re.rechnungsnummer);
   }
+  // Manuell als berechnet markiert (Migration 129)
+  list.push(...await manuelleRechnungsnummern(tourId));
   return list;
 }
 

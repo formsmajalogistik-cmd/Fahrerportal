@@ -1,4 +1,5 @@
 // React-Hook: Auftraggeber + Niederlassungen (siehe lib/niederlassungen.ts).
+import { zuordnungenDerTour } from './abrechnungZuordnung';
 import { useCallback, useEffect, useState } from 'react';
 import { ladeStandorte, standorteNeuLaden, type Standorte } from './niederlassungen';
 import { supabase } from './supabase';
@@ -25,12 +26,15 @@ export function useNiederlassungGesperrt(tourId: string | null): boolean {
   useEffect(() => {
     if (!tourId) return;
     let aktiv = true;
-    void supabase.from('rechnungspositionen').select('rechnung:rechnung_id (status)').eq('tour_id', tourId)
-      .then(({ data }) => {
-        if (!aktiv) return;
-        const l = (data ?? []) as unknown as Array<{ rechnung: { status: string } | null }>;
-        setGesperrt(l.some((p) => p.rechnung && (p.rechnung.status === 'offen' || p.rechnung.status === 'bezahlt')));
-      });
+    void Promise.all([
+      supabase.from('rechnungspositionen').select('rechnung:rechnung_id (status)').eq('tour_id', tourId),
+      zuordnungenDerTour(tourId).catch(() => []),   // Migration 129: manuell zugeordnet (wie die Sperre in der Datenbank)
+    ]).then(([{ data }, zu]) => {
+      if (!aktiv) return;
+      const l = (data ?? []) as unknown as Array<{ rechnung: { status: string } | null }>;
+      const erstellt = (st?: string | null) => st === 'offen' || st === 'bezahlt';
+      setGesperrt(l.some((p) => erstellt(p.rechnung?.status)) || zu.some((z) => erstellt(z.rechnung?.status)));
+    });
     return () => { aktiv = false; };
   }, [tourId]);
   return gesperrt;

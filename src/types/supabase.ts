@@ -984,6 +984,33 @@ export type Database = {
         Update: { senden?: boolean };
         Relationships: [];
       };
+      // Migration 129 — manuelle Abrechnungszuordnung (nur Admin).
+      abrechnung_zuordnungen: {
+        Row: {
+          id: string; tour_id: string | null; zusatz_id: string | null; rechnung_id: string | null; rechnungsposition_id: string | null;
+          extern_nummer: string | null; notiz: string | null; erstellt_am: string; erstellt_von: string | null; erstellt_von_name: string | null;
+        };
+        Insert: {
+          tour_id?: string | null; zusatz_id?: string | null; rechnung_id?: string | null; rechnungsposition_id?: string | null;
+          extern_nummer?: string | null; notiz?: string | null;
+        };
+        Update: never;
+        Relationships: [
+          { foreignKeyName: 'abrechnung_zuordnungen_rechnung_id_fkey'; columns: ['rechnung_id']; isOneToOne: false; referencedRelation: 'rechnungen'; referencedColumns: ['id'] },
+          { foreignKeyName: 'abrechnung_zuordnungen_zusatz_id_fkey'; columns: ['zusatz_id']; isOneToOne: false; referencedRelation: 'tour_zusaetze'; referencedColumns: ['id'] },
+          { foreignKeyName: 'abrechnung_zuordnungen_tour_id_fkey'; columns: ['tour_id']; isOneToOne: false; referencedRelation: 'touren'; referencedColumns: ['id'] },
+        ];
+      };
+      abrechnung_zuordnungen_protokoll: {
+        Row: {
+          id: string; zuordnung_id: string | null; tour_id: string | null; zusatz_id: string | null; aktion: 'gesetzt' | 'entfernt';
+          rechnung_id: string | null; rechnungsnummer: string | null; extern_nummer: string | null; notiz: string | null; grund: string | null;
+          wer: string | null; wer_name: string | null; wann: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       // Migration 127 — „ohne Tour erledigt" (nur Admin, Schreiben nur per RPC).
       formular_ohne_tour: {
         Row: { formular_id: string; notiz: string | null; gesetzt_am: string; gesetzt_von: string | null; gesetzt_von_name: string | null };

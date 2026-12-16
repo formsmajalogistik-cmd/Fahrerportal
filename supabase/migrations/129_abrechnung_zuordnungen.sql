@@ -321,4 +321,119 @@ begin
 end;
 $$;
 
+-- Auftraggeber-Bearbeitungssperre (079) und Kundensicht-Kennzeichen „abgerechnet" (118):
+-- der Auftraggeber sieht nur, DASS die Tour berechnet ist — keine Zuordnungsdetails.
+create or replace function public.tour_ist_abgerechnet(p_tour_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.rechnungspositionen rp where rp.tour_id = p_tour_id
+  ) or exists (
+    select 1 from public.gutschriftspositionen gp where gp.tour_id = p_tour_id
+  ) or exists (
+    -- Migration 129: manuell als berechnet markiert (Rechnung nicht storniert bzw. extern)
+    select 1 from public.abrechnung_belege b where b.tour_id = p_tour_id and b.quelle <> 'position' and b.gilt
+  );
+$$;
+
+create or replace function public.touren_kundensicht_rows()
+returns table (
+  id                   uuid,
+  tour_id              text,
+  start_stadt          text,
+  ziel_stadt           text,
+  rueckfuehrung_stadt  text,
+  kundenname           text,
+  auftraggeber_id      uuid,
+  startdatum           date,
+  enddatum             date,
+  tourenart            text,
+  kennzeichen          text[],
+  ist_e_fahrzeug       boolean,
+  fin                  text,
+  fin_rueck            text,
+  fahrzeugmodell       text,
+  fahrzeugmodell_rueck text,
+  zeit_start           text,
+  zeit_ziel            text,
+  zeit_rueckfuehrung   text,
+  km_hin               integer,
+  km_rueck             integer,
+  km_gesamt            integer,
+  adresse_start        text,
+  adresse_ziel         text,
+  adresse_rueckfuehrung text,
+  strasse_start        text,
+  plz_start            text,
+  strasse_ziel         text,
+  plz_ziel             text,
+  strasse_rueckfuehrung text,
+  plz_rueckfuehrung    text,
+  kontakt_start        jsonb,
+  kontakt_ziel         jsonb,
+  kontakt_rueckfuehrung jsonb,
+  protokoll_art        text,
+  info                 text,
+  auf_eis              boolean,
+  auf_eis_notiz        text,
+  auf_eis_seit         timestamptz,
+  bestaetigt           boolean,
+  erstellt_von         uuid,
+  created_at           timestamptz,
+  abgelehnt            boolean,
+  ablehnungsgrund      text,
+  abgelehnt_am         timestamptz,
+  ablehnung_bestaetigt_am timestamptz,
+  eingang_id           uuid,
+  eingang_id_bc        uuid,
+  abgerechnet          boolean,
+  niederlassung_id     uuid
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    t.id, t.tour_id,
+    t.start_stadt, t.ziel_stadt, t.rueckfuehrung_stadt,
+    t.kundenname, t.auftraggeber_id,
+    t.startdatum, t.enddatum, t.tourenart,
+    t.kennzeichen, t.ist_e_fahrzeug, t.fin, t.fin_rueck,
+    t.fahrzeugmodell, t.fahrzeugmodell_rueck,
+    t.zeit_start, t.zeit_ziel, t.zeit_rueckfuehrung,
+    t.km_hin, t.km_rueck, t.km_gesamt,
+    t.adresse_start, t.adresse_ziel, t.adresse_rueckfuehrung,
+    t.strasse_start, t.plz_start,
+    t.strasse_ziel, t.plz_ziel,
+    t.strasse_rueckfuehrung, t.plz_rueckfuehrung,
+    t.kontakt_start, t.kontakt_ziel, t.kontakt_rueckfuehrung,
+    t.protokoll_art, t.info,
+    t.auf_eis, t.auf_eis_notiz, t.auf_eis_seit,
+    t.bestaetigt, t.erstellt_von, t.created_at,
+    t.abgelehnt, t.ablehnungsgrund, t.abgelehnt_am, t.ablehnung_bestaetigt_am,
+    t.eingang_id, t.eingang_id_bc,
+    (exists (select 1 from public.rechnungspositionen rp where rp.tour_id = t.id)
+     or exists (select 1 from public.gutschriftspositionen gp where gp.tour_id = t.id)
+     -- Migration 129: manuell als berechnet markiert (nur der Status, keine Details)
+     or exists (select 1 from public.abrechnung_belege b where b.tour_id = t.id and b.quelle <> 'position' and b.gilt))
+      as abgerechnet,
+    t.niederlassung_id
+  from public.touren t
+  where t.auftraggeber_id is not null
+    and t.auftraggeber_id = public.current_auftraggeber_id()
+    and (t.bestaetigt = true or t.erstellt_von = auth.uid())
+    and (
+      t.abgelehnt = false
+      or (
+        t.ablehnung_bestaetigt_am is null
+        and coalesce(t.abgelehnt_am, now()) > now() - interval '14 days'
+      )
+    );
+$$;
+
 notify pgrst, 'reload schema';

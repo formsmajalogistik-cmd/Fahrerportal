@@ -36,6 +36,8 @@ hat "Fahrer darf nicht eintragen" "$(als $F "insert into abrechnung_zuordnungen 
 hat "Test-Konto darf nicht eintragen" "$(als $TE "insert into abrechnung_zuordnungen (tour_id, rechnung_id) values ('$T2', '$R2')")" "row-level security"
 pr "Lesen: Fahrer/Auftraggeber nichts (Tabelle, Sicht, Protokoll), Test-Konto liest" "$(als $F "select count(*) from abrechnung_zuordnungen")|$(als $AGU "select count(*) from abrechnung_zuordnungen")|$(als $F "select count(*) from abrechnung_belege")|$(als $AGU "select count(*) from abrechnung_belege")|$(als $AGU "select count(*) from abrechnung_zuordnungen_protokoll")|$(als $TE "select count(*) from abrechnung_zuordnungen")" "0|0|0|0|0|2"
 hat "Funktionen nicht direkt aufrufbar (nur intern)" "$(als $F "select tour_ist_berechnet('$T1')")" "permission denied"
+q "update touren set bestaetigt = true where id in ('$T1', '$T2')" >/dev/null
+pr "Auftraggeber: sieht nur abgerechnet (Kundensicht) und darf nicht mehr bearbeiten" "$(als $AGU "select abgerechnet from touren_kundensicht where id = '$T1'")|$(q "select public.tour_ist_abgerechnet('$T1')")" "t|t"
 pr "Tour-Split gesperrt mit Hinweis auf die Zuordnung" "$(q "select public.tour_aufteilung_sperrgrund('$T1')")" "Diese Tour ist manuell als berechnet markiert (Re-129-1). Bitte zuerst die Zuordnung entfernen."
 pr "Echte Position (Entwurf) weiterhin erkannt" "$(q "select string_agg(quelle||':'||coalesce(rechnungsnummer,'-'), ',') from abrechnung_belege where tour_id='$T2'")" "position:Re-129-2"
 als $A "insert into abrechnung_zuordnungen (tour_id, extern_nummer, notiz) values ('$T2', 'ALT-SYS 4711', 'Rechnung aus altem System')" >/dev/null

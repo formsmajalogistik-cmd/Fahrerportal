@@ -25,6 +25,7 @@
 //                      bei „Auslagen separat" eine Auslagenrechnung danach)
 // `ungeklaertMelden` sagt, ob „ungeklärt" in Hinweisen auftauchen soll.
 
+import { ladeZuordnungen, zuordnungBeleg, zuordnungGilt, type Zuordnung } from './abrechnungZuordnung';
 import { supabase } from './supabase';
 import { inStuecken, ladeInBloecken } from './ladeInBloecken';
 import { parseRechnungsformat, type ZusaetzeDarstellung } from './rechnungsformat';
@@ -52,7 +53,13 @@ export interface AuslagenTour {
   rueckfuehrung_stadt?: string | null;
 }
 
-export interface RechnungRef { id: string; nr: string; istAuslagen: boolean; datum: string }
+export interface RechnungRef {
+  id: string; nr: string; istAuslagen: boolean; datum: string;
+  /** Manuelle Zuordnung (Migration 129) statt echter Position — „(manuell)“ steht schon in nr. */
+  manuell?: boolean;
+  /** Extern berechnet (keine App-Rechnung). */
+  extern?: boolean;
+}
 
 export interface AbrechnungsStand {
   zusatzRechnungen: Map<string, RechnungRef[]>;
@@ -253,7 +260,9 @@ export function pruefeRechnungAuslagen(args: {
   if (art === 'normal' && fmt.getrennt) return [];
   const eigene = new Set(args.eigeneRechnungIds ?? []);
   const hier = new Set(positionen.map((p) => p.zusatz_id).filter(Boolean) as string[]);
-  const anderswo = (z: AuslagenZusatz) => (stand.zusatzRechnungen.get(z.id) ?? []).some((r) => !eigene.has(r.id));
+  // Manuelle Zuordnung zählt immer — auch zur eigenen Rechnung (die manuelle Position
+  // trägt keine zusatz_id und steht deshalb nicht in `positionen`).
+  const anderswo = (z: AuslagenZusatz) => (stand.zusatzRechnungen.get(z.id) ?? []).some((r) => !eigene.has(r.id) || r.manuell);
   const out: Auffaelligkeit[] = [];
   const gesehen = new Set<string>();
   for (const t of touren) {
@@ -367,6 +376,27 @@ export function standAusPositionen(stand: AbrechnungsStand, rows: PosRow[]): voi
   }
 }
 
+/**
+ * Manuelle Zuordnungen (Migration 129) in den Stand eintragen — nur gültige
+ * (Rechnung nicht storniert, oder extern). nr mit „(manuell)“.
+ */
+export function standAusZuordnungen(stand: AbrechnungsStand, liste: Zuordnung[]): void {
+  for (const z of liste) {
+    if (!zuordnungGilt(z)) continue;
+    const r: RechnungRef = {
+      id: z.rechnung_id ?? `extern:${z.id}`, nr: `${zuordnungBeleg(z)} (manuell)`,
+      istAuslagen: !!z.rechnung?.ist_auslagen_rechnung, datum: z.rechnung?.datum ?? z.erstellt_am.slice(0, 10),
+      manuell: true, extern: !z.rechnung_id,
+    };
+    const m = z.tour_id ? stand.tourRechnungen : stand.zusatzRechnungen;
+    const key = z.tour_id ?? z.zusatz_id;
+    if (!key) continue;
+    const l = m.get(key) ?? [];
+    if (!l.some((x) => x.id === r.id)) l.push(r);
+    m.set(key, l);
+  }
+}
+
 export const POS_SELECT = 'id, tour_id, zusatz_id, rechnung:rechnung_id (id, rechnungsnummer, ist_auslagen_rechnung, datum, status)';
 
 /** Abrechnungsstand für Touren: Positionen und Auslagenrechnungen. */
@@ -379,6 +409,8 @@ export async function ladeAbrechnungsStand(tourIds: string[]): Promise<Abrechnun
     if (p.error) throw new Error(p.error);
     standAusPositionen(stand, p.data as unknown as PosRow[]);
   }
+  // Manuell als berechnet markiert (Migration 129) — Touren und ihre Zusätze
+  standAusZuordnungen(stand, (await ladeZuordnungen({ tourIds: ids })).liste);
   await ladeLetzteAuslagenRechnungen(stand);
   return stand;
 }
