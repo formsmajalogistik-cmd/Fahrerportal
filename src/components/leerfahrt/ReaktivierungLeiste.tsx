@@ -120,7 +120,7 @@ export function ReaktivierungLeiste({ tourId, stand, onOpenTour, onChanged, onGe
             )}
             {fehler && <p role="alert" className="text-sm text-red-700">{fehler}</p>}
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setFrage(null)} disabled={busy}>{frage.grund ? 'Schließen' : 'Abbrechen'}</button>
+              <button type="button" className="btn-secondary" onClick={() => setFrage(null)} disabled={busy} data-testid="reaktivierung-frage-schliessen">{frage.grund ? 'Schließen' : 'Abbrechen'}</button>
               {!frage.grund && (
                 <button type="button" className="inline-flex items-center rounded-lg bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-50"
                         onClick={() => void zuruck()} disabled={busy} data-testid="reaktivierung-zuruecknehmen-ok">
