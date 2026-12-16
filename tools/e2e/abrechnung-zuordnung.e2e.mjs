@@ -115,6 +115,7 @@ await dlg.getByTestId('als-berechnet-position').selectOption('p7');
 await dlg.locator('#ab-notiz').fill('Sammelposition');
 await s('az_dialog');
 pr('Keine Doppelt-Warnung', (await dlg.getByTestId('als-berechnet-doppelt').count()) === 0);
+pr('Hinweis: Anlagen werden nicht eingebettet', await dlg.getByTestId('als-berechnet-anlagen-hinweis').isVisible());
 await dlg.getByTestId('als-berechnet-speichern').click();
 await dlg.waitFor({ state: 'detached', timeout: 8000 });
 const post1 = zs.log.posts.slice();

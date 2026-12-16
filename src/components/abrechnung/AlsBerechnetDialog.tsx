@@ -210,6 +210,9 @@ export function AlsBerechnetDialog({ tourIds, zusatzIds, tourVorgewaehlt = true,
               Für Touren und Auslagen, die manuell auf einer Rechnung stehen. Die Rechnung selbst
               (Positionen, Beträge, PDF, E-Rechnung) bleibt unverändert.
             </p>
+            <p className="mt-1 text-xs text-maja-muted" data-testid="als-berechnet-anlagen-hinweis">
+              Protokolle und Belege dieser Touren werden nicht als Anlagen in die Rechnung eingebettet.
+            </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Schließen" className="rounded-md p-1 text-maja-muted hover:bg-maja-light">
             <XIcon className="h-5 w-5" />

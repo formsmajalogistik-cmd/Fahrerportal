@@ -151,6 +151,11 @@ export interface AnlagenPruefung { quellen: AnlagenQuelle[]; fehlend: AnlagenFeh
 
 const PDF = 'application/pdf';
 
+/**
+ * Anlagen einer Rechnung: NUR Touren/Zusätze aus echten Rechnungspositionen.
+ * Manuelle Abrechnungszuordnungen (Migration 129) werden hier bewusst nie
+ * gelesen — ihre Anlagen werden nicht eingebettet (Entscheidung des Betreibers).
+ */
 export async function sammleAnlagen(rechnungId: string, umfang: AnlagenUmfang): Promise<AnlagenPruefung> {
   const { data: pos, error } = await supabase.from('rechnungspositionen')
     .select('tour_id, zusatz_id, position_nr').eq('rechnung_id', rechnungId).order('position_nr');
