@@ -53,6 +53,8 @@ import { LeerfahrtDialog } from '../components/auslagen/LeerfahrtDialog';
 import { interneInfoVorhanden, ladeAdminInfos, type AdminInfo } from '../lib/interneInfo';
 import { leerfahrtGrundText } from '../lib/leerfahrtGruende';
 import { AlsBerechnetDialog } from '../components/abrechnung/AlsBerechnetDialog';
+import { ReaktivierenDialog } from '../components/leerfahrt/ReaktivierenDialog';
+import { ladeReaktivierungen, reaktivierungsTreffer, type ReaktivierungsBezug } from '../lib/leerfahrtReaktivierung';
 
 // Excel-Import/-Export (Bibliothek xlsx) nur für Admins — erst bei Bedarf laden.
 const TourImportDialog = lazy(() => mitVersionsschutz(() => import('./touren/TourImportDialog'))
@@ -346,7 +348,10 @@ export function TourenlistePage() {
   const [alsBerechnetIds, setAlsBerechnetIds] = useState<string[] | null>(null);
   const [auswahlModus, setAuswahlModus] = useState(false);
   const [auswahl, setAuswahl] = useState<Set<string>>(new Set());
-  const [hinweisFilter, setHinweisFilter] = useState<null | 'kein_preis' | 'ohne_rechnung' | 'auslagen_offen' | 'auslagen_ungeklaert' | 'leerfahrt'>(null);
+  const [hinweisFilter, setHinweisFilter] = useState<null | 'kein_preis' | 'ohne_rechnung' | 'auslagen_offen' | 'auslagen_ungeklaert' | 'leerfahrt' | 'reaktiviert'>(null);
+  // Leerfahrt reaktivieren (Migration 130, nur Admin)
+  const [reaktivierenId, setReaktivierenId] = useState<string | null>(null);
+  const [reakt, setReakt] = useState<Map<string, ReaktivierungsBezug>>(new Map());
 
   const load = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true); else setLoading(true);
@@ -464,6 +469,11 @@ export function TourenlistePage() {
         const { data: nlTreffer } = await q.order('startdatum', { ascending: false }).limit(SUCH_SEITE);
         zusatzIds = ((nlTreffer ?? []) as Array<{ id: string }>).map((t) => t.id).filter((id) => !liste.some((t) => t.id === id));
       }
+    }
+    // Leerfahrt/Reaktivierung (Migration 130): die Nummer der einen findet auch die andere
+    if (!fehler && isAdmin && offset === 0) {
+      const bezug = await reaktivierungsTreffer(begriff).catch(() => [] as string[]);
+      zusatzIds = [...zusatzIds, ...bezug.filter((id) => !liste.some((t) => t.id === id) && !zusatzIds.includes(id))];
     }
     if (!fehler && liste.length + zusatzIds.length > 0) {
       const ids = [...liste.map((t) => t.id), ...zusatzIds];
@@ -845,6 +855,25 @@ export function TourenlistePage() {
     });
   }, [rows, dateFrom, dateTo]);
 
+  // Bezüge Leerfahrt ↔ Reaktivierung für alle angezeigten Touren (nur Admin)
+  const suchRows = suche?.rows;
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    const ids = [...rows.map((r) => r.id), ...(suchRows ?? []).map((r) => r.id)];
+    if (ids.length === 0) return undefined;
+    let weg = false;
+    void ladeReaktivierungen(ids).then((m) => { if (!weg) setReakt(m); }).catch((e: unknown) => console.warn('[Tourenliste] Reaktivierungen', e));
+    return () => { weg = true; };
+  }, [isAdmin, rows, suchRows, auslagenStand]);
+  /** Filter „Reaktivierte Leerfahrten": die Leerfahrten und ihre neuen Touren. */
+  const reaktiviertSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const [id, b] of reakt) {
+      if (b.als.length > 0) { set.add(id); for (const r of b.als) if (r.neue_tour_id) set.add(r.neue_tour_id); }
+    }
+    return set;
+  }, [reakt]);
+
   // ---- Gefilterte Touren (Status [computed] + Suche) ----
   const filteredRows = useMemo(() => {
     // Hinweis-Filter (Klick auf die Warn-Zusammenfassung): exklusiver
@@ -854,6 +883,7 @@ export function TourenlistePage() {
     if (hinweisFilter) {
       const set = hinweisFilter === 'kein_preis' ? hinweise.keinPreis
         : hinweisFilter === 'leerfahrt' ? leerfahrten
+        : hinweisFilter === 'reaktiviert' ? reaktiviertSet
         : hinweisFilter === 'auslagen_offen' ? hinweise.auslagenOffen
           : hinweisFilter === 'auslagen_ungeklaert' ? hinweise.auslagenUngeklaert
             : hinweise.ohneRechnung;
@@ -877,10 +907,13 @@ export function TourenlistePage() {
         t.fin ?? '',
         fahrerName,
         ...(Array.isArray(t.kennzeichen) ? t.kennzeichen : []),
+        // Leerfahrt ↔ Reaktivierung: Nummer der verbundenen Tour
+        reakt.get(t.id)?.von?.leerfahrt_nr ?? '',
+        ...(reakt.get(t.id)?.als ?? []).map((r) => r.neue_tour_nr ?? ''),
       ].join(' ').toLowerCase();
       return haystack.includes(q);
     });
-  }, [rangeRows, rows, statusFilter, search, auftraggeberFilter, fahrerFilter, hinweisFilter, hinweise, leerfahrten, suchModus, suche, standorte]);
+  }, [rangeRows, rows, statusFilter, search, auftraggeberFilter, fahrerFilter, hinweisFilter, hinweise, leerfahrten, suchModus, suche, standorte, reakt, reaktiviertSet]);
 
   // ---- KPI-Daten ----
   // Alle KPIs respektieren Auftraggeber- und Fahrer-Filter (siehe Spec:
@@ -1507,6 +1540,19 @@ export function TourenlistePage() {
               Leerfahrten ({rows.filter((r) => leerfahrten.has(r.id)).length})
             </button>
           )}
+          {isAdmin && rows.some((r) => (reakt.get(r.id)?.als.length ?? 0) > 0) && (
+            <button
+              type="button"
+              data-testid="filter-reaktiviert"
+              onClick={() => setHinweisFilter((cur) => (cur === 'reaktiviert' ? null : 'reaktiviert'))}
+              aria-pressed={hinweisFilter === 'reaktiviert'}
+              className={`inline-block rounded-full px-3 py-1.5 text-sm font-medium transition ${
+                hinweisFilter === 'reaktiviert' ? 'bg-violet-700 text-white' : 'border border-maja-navy/15 bg-white text-maja-navy hover:bg-maja-light'
+              }`}
+            >
+              Reaktivierte Leerfahrten ({rows.filter((r) => (reakt.get(r.id)?.als.length ?? 0) > 0).length})
+            </button>
+          )}
         </div>
       </div>
 
@@ -1644,6 +1690,9 @@ export function TourenlistePage() {
               onLeerfahrt={(an) => leerfahrtUmschalten(t, an)}
               geaendert={geaenderteTourIds.has(t.id)}
               belegeOffen={isAdmin && belegeVermerke.has(t.id) ? (belegeVermerke.get(t.id)!.hinweis ?? '') : null}
+              reaktivierung={isAdmin ? reakt.get(t.id) : undefined}
+              onTourOeffnen={(id) => setOpenTourId(id)}
+              onReaktivieren={isAdmin && !leerfahrtFehlt && leerfahrten.has(t.id) ? () => setReaktivierenId(t.id) : undefined}
               onAlsBerechnet={isAdmin && rechnungInfoGeladen && !t.auf_eis && (rechnungByTour[t.id]?.length ?? 0) === 0
                 && computeTourStatus(t.startdatum, t.enddatum) === 'abgeschlossen' ? () => setAlsBerechnetIds([t.id]) : undefined}
               auswahl={isAdmin && auswahlModus ? {
@@ -1731,6 +1780,15 @@ export function TourenlistePage() {
             void load(true);
           }}
           onClose={() => setLeerfahrtFrage(null)}
+        />
+      )}
+
+      {reaktivierenId && (
+        <ReaktivierenDialog
+          tourId={reaktivierenId}
+          onClose={() => setReaktivierenId(null)}
+          onFertig={() => { setAuslagenStand((n) => n + 1); void load(true); }}
+          onOpenTour={(id) => { setReaktivierenId(null); setOpenTourId(id); }}
         />
       )}
 
@@ -1972,12 +2030,17 @@ interface CardProps {
   onAlsBerechnet?: () => void;
   /** Mehrfachauswahl (nur Admin): Häkchen über der Karte. */
   auswahl?: { an: boolean; umschalten: () => void };
+  /** Leerfahrt ↔ Reaktivierung (Migration 130, nur Admin). */
+  reaktivierung?: ReaktivierungsBezug;
+  onTourOeffnen?: (id: string) => void;
+  /** Schnellaktion „Reaktivieren" (nur bei Leerfahrten). */
+  onReaktivieren?: () => void;
 }
 function TourCard({
   tour, onOpen, onOpenProtokoll, opening, isAdmin, todayYmd, onToggleBearbeitet,
   rechnungsnummern, hinweisKeinPreis, hinweisOhneRechnung, geaendert,
   auslagen, auslagenUngeklaertMelden, onKeineAuslagen, leerfahrt, onLeerfahrt, leerfahrtGrund, belegeOffen,
-  onAlsBerechnet, auswahl,
+  onAlsBerechnet, auswahl, reaktivierung, onTourOeffnen, onReaktivieren,
 }: CardProps) {
   const standorteKtx = useContext(StandorteKontext);
   const [leerfahrtBusy, setLeerfahrtBusy] = useState(false);
@@ -2329,6 +2392,39 @@ function TourCard({
                   : 'Als Leerfahrt markieren (setzt „Keine Auslagen")'}
               >
                 {leerfahrtBusy ? '…' : 'Leerfahrt'}
+              </span>
+            )}
+            {/* Leerfahrt ↔ Reaktivierung (Migration 130, nur Admin) — klickbar: öffnet die andere Tour */}
+            {reaktivierung?.von && (() => {
+              const v = reaktivierung.von;
+              const oeffnen = (e: { stopPropagation: () => void; preventDefault: () => void }) => { e.stopPropagation(); e.preventDefault(); if (v.leerfahrt_id) onTourOeffnen?.(v.leerfahrt_id); };
+              return (
+                <span role="button" tabIndex={0} data-testid="badge-reaktivierung-von"
+                      className="inline-flex cursor-pointer items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider border border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100 dark:!border-violet-400/50 dark:!bg-violet-950 dark:!text-violet-100"
+                      title={`Reaktivierung der Leerfahrt ${v.leerfahrt_nr ?? ''}${v.leerfahrt_datum ? ` vom ${formatDate(v.leerfahrt_datum)}` : ''} — öffnen`}
+                      onClick={oeffnen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') oeffnen(e); }}>
+                  ↻ Reaktivierung von {v.leerfahrt_nr}{v.leerfahrt_datum ? ` (${formatDate(v.leerfahrt_datum)})` : ''}
+                </span>
+              );
+            })()}
+            {(reaktivierung?.als ?? []).map((r) => {
+              const oeffnen = (e: { stopPropagation: () => void; preventDefault: () => void }) => { e.stopPropagation(); e.preventDefault(); if (r.neue_tour_id) onTourOeffnen?.(r.neue_tour_id); };
+              return (
+                <span key={r.id} role="button" tabIndex={0} data-testid="badge-reaktiviert-als"
+                      className="inline-flex cursor-pointer items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider border border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100 dark:!border-violet-400/50 dark:!bg-violet-950 dark:!text-violet-100"
+                      title={`Reaktiviert als ${r.neue_tour_nr ?? ''} — öffnen`}
+                      onClick={oeffnen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') oeffnen(e); }}>
+                  ↻ Reaktiviert als {r.neue_tour_nr}
+                </span>
+              );
+            })}
+            {onReaktivieren && (
+              <span role="button" tabIndex={0} data-testid="aktion-reaktivieren"
+                    className="inline-flex cursor-pointer items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider border border-dashed border-violet-400 uppercase text-violet-700 hover:bg-violet-50 dark:!text-violet-200 dark:hover:!bg-violet-950"
+                    title="Leerfahrt zu einem neuen Datum erneut fahren — legt eine neue Tour an (Vorschau)"
+                    onClick={(e) => { e.stopPropagation(); e.preventDefault(); onReaktivieren(); }}
+                    onKeyDown={(e) => { if (e.key !== 'Enter' && e.key !== ' ') return; e.stopPropagation(); e.preventDefault(); onReaktivieren(); }}>
+                Reaktivieren
               </span>
             )}
             {isAdmin && auslagenUngeklaertMelden && onKeineAuslagen && (

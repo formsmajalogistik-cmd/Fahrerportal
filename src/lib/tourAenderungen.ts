@@ -82,6 +82,8 @@ export function aenderungSatz(
   if (quelle === 'auslagen') return wertNeu ?? '„Keine Auslagen" geändert';
   // Leerfahrt (Migration 114/120): fertiger Satz, z.B. „Grund: Leerfahrt – Fahrzeug defekt".
   if (quelle === 'leerfahrt') return wertNeu ?? 'Leerfahrt geändert';
+  // Leerfahrt reaktiviert / Reaktivierung zurückgenommen (Migration 130): fertiger Satz.
+  if (quelle === 'reaktivierung') return wertNeu ?? 'Reaktivierung';
   // Zusätze folgen dem Kennzeichen (Migration 121): fertiger Satz.
   if (quelle === 'kennzeichen') {
     if (feld === 'zusaetze_kennzeichen') return wertNeu ?? 'Kennzeichen der Zusätze angepasst';

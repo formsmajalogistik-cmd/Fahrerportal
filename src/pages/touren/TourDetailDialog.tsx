@@ -119,6 +119,7 @@ import { KEINE_AUSLAGEN, istKeineAuslagen, ladeZusatzArten, standardZusatzArten,
 import { konfliktBeimHinzufuegen, ladeAbrechnungsStand, type RechnungRef } from '../../lib/auslagenStatus';
 import { AlsBerechnetDialog } from '../../components/abrechnung/AlsBerechnetDialog';
 import { TourAbrechnungZuordnungen, ZusatzAbrechnungBadge } from '../../components/abrechnung/TourAbrechnung';
+import { ReaktivierungLeiste } from '../../components/leerfahrt/ReaktivierungLeiste';
 import { TourAufteilenDialog, type AufteilungsErgebnis } from './TourAufteilenDialog';
 import { istAufteilbar, istTour1GeaendertFehler, ohneFehlercode } from '../../lib/tourAufteilung';
 import { merkeTourAdressen } from '../../lib/feldVorschlaege';
@@ -1511,6 +1512,15 @@ export function TourDetailDialog({
       {/* Leerfahrt (Migration 114, nur Admin): Hinweisbalken bzw. Umschalter */}
       {isAdmin && !editing && (
         <LeerfahrtLeiste tourId={tour.id} tourNr={tour.tour_id} onChanged={() => { onChanged(); void zusaetzeNeuLaden(); setInterneInfoStand((n) => n + 1); }} />
+      )}
+      {/* Leerfahrt reaktivieren / Bezug zur Leerfahrt (Migration 130, nur Admin) */}
+      {isAdmin && !editing && (
+        <ReaktivierungLeiste
+          tourId={tour.id} stand={aenderungenStand}
+          onOpenTour={onOpenTour}
+          onChanged={() => { onChanged(); setAenderungenStand((n) => n + 1); }}
+          onGeloescht={(leerfahrtId) => { if (leerfahrtId && onOpenTour) onOpenTour(leerfahrtId); else onDeleted(); }}
+        />
       )}
 
       {/* Detail-Felder */}
@@ -3440,6 +3450,12 @@ function ViewModeRechnungsRef({ tourId, stand }: { tourId: string; stand?: numbe
  * „Kennzeichen HH-XX 999 → HH-AB 1234 beim Verknüpfen übernommen".
  * `stand` lädt nach jedem Neuladen der Tour neu.
  */
+/** Herkunft eines Protokolleintrags; unbekannt/„auftraggeber" → wie bisher. */
+const QUELLE_LABEL: Record<string, string> = {
+  verknuepfung: '(Verknüpfung)', aufteilung: '(Aufteilung)', reaktivierung: '(Reaktivierung)', leerfahrt: '(Leerfahrt)',
+  auslagen: '(Auslagen)', intern: '(Interne Info)', kennzeichen: '(Kennzeichen)', zuweisung: '(Zuweisung)', formular_korrektur: '(Formular-Korrektur)',
+};
+
 function TourAenderungsProtokoll({ tourId, stand }: { tourId: string; stand: unknown }) {
   const [eintraege, setEintraege] = useState<TourAenderung[] | null>(null);
   useEffect(() => {
@@ -3462,7 +3478,7 @@ function TourAenderungsProtokoll({ tourId, stand }: { tourId: string; stand: unk
                 ?? `${feldLabel(e.feld)}: ${wertLabel(e.feld, e.wert_alt)} → ${wertLabel(e.feld, e.wert_neu)}`}
             </span>
             <span className="text-maja-muted">
-              {e.quelle === 'verknuepfung' ? '(Verknüpfung)' : e.quelle === 'aufteilung' ? '(Aufteilung)' : e.feld === 'fahrer_id' ? '(Weitergabe)' : '(Auftraggeber)'}
+              {e.feld === 'fahrer_id' && e.quelle === 'zuweisung' ? '(Weitergabe)' : QUELLE_LABEL[e.quelle] ?? (e.feld === 'fahrer_id' ? '(Weitergabe)' : '(Auftraggeber)')}
             </span>
           </li>
         ))}

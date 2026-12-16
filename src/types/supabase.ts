@@ -375,6 +375,7 @@ export type Database = {
           auf_eis_notiz: string | null;
           auf_eis_seit: string | null;
           aufgeteilt_von_id: string | null;
+          reaktiviert_von_id: string | null;
           kundenname: string | null;
           auftraggeber_id: string | null;
           fahrer_id: string | null;
@@ -450,6 +451,7 @@ export type Database = {
           auf_eis_notiz?: string | null;
           auf_eis_seit?: string | null;
           aufgeteilt_von_id?: string | null;
+          reaktiviert_von_id?: string | null;
           kundenname?: string | null;
           auftraggeber_id?: string | null;
           fahrer_id?: string | null;
@@ -525,6 +527,7 @@ export type Database = {
           auf_eis_notiz?: string | null;
           auf_eis_seit?: string | null;
           aufgeteilt_von_id?: string | null;
+          reaktiviert_von_id?: string | null;
           kundenname?: string | null;
           auftraggeber_id?: string | null;
           fahrer_id?: string | null;
@@ -2036,6 +2039,27 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      // Migration 130
+      tour_reaktivierungen: {
+        Row: {
+          id: string;
+          leerfahrt_id: string | null;
+          neue_tour_id: string | null;
+          leerfahrt_nr: string | null;
+          neue_tour_nr: string | null;
+          leerfahrt_datum: string | null;
+          grund: string | null;
+          reaktiviert_am: string;
+          reaktiviert_von: string | null;
+          reaktiviert_von_name: string | null;
+          rueckgaengig_am: string | null;
+          rueckgaengig_von: string | null;
+          rueckgaengig_von_name: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       tour_aufteilungen: {
         Row: {
           id: string;
@@ -2813,6 +2837,23 @@ export type Database = {
       formular_feld_korrigierbar: {
         Args: { p_schema: Json; p_feld: string };
         Returns: boolean;
+      };
+      // Migration 130
+      tour_leerfahrt_reaktivieren: {
+        Args: { p_tour_id: string; p_optionen: Json };
+        Returns: Json;
+      };
+      tour_reaktivierung_sperrgrund: {
+        Args: { p_reaktivierung_id: string };
+        Returns: string | null;
+      };
+      tour_reaktivierung_zuruecknehmen: {
+        Args: { p_reaktivierung_id: string };
+        Returns: Json;
+      };
+      tour_reaktivierung_kette: {
+        Args: { p_tour_id: string };
+        Returns: Array<{ tour_id: string; tour_nr: string | null; startdatum: string | null; enddatum: string | null; ist_leerfahrt: boolean; vorgaenger_id: string | null; reaktivierung_id: string | null; tiefe: number }>;
       };
       tour_aufteilen: {
         Args: { p_tour_id: string; p_optionen: Json };
